@@ -159,6 +159,18 @@ define U-Boot/en7523_tplink_xx230v-v1
 endef
 UBOOT_TARGETS += en7523_tplink_xx230v-v1
 
+define U-Boot/en7523_zyxel_px3321-t1
+  NAME:=Zyxel PX3321-T1
+  UBOOT_IMAGE:=u-boot.bin
+  UBOOT_CONFIG:=en7523-zyxel_px3321_t1
+  BUILD_SUBTARGET:=en7523
+  BUILD_DEVICES:=zyxel_px3321-t1
+  BL2_IMAGE:=en7523-bl2.bin
+  BL31_IMAGE:=en7523-bl31.bin
+  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+endef
+UBOOT_TARGETS += en7523_zyxel_px3321-t1
+
 define U-Boot/en751221_reference
   NAME:=Generic EN751221 recovery
   UBOOT_IMAGE:=u-boot.bin

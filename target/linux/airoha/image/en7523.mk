@@ -195,3 +195,13 @@ define Device/tplink_xx230v-v1
                      airoha-en7571-firmware airoha-en7523-kite-npu-firmware
 endef
 TARGET_DEVICES += tplink_xx230v-v1
+
+define Device/zyxel_px3321-t1
+  $(Device/Uboot-FitImage)
+  DEVICE_VENDOR := Zyxel
+  DEVICE_MODEL := PX3321-T1
+  DEVICE_PACKAGES := kmod-usb-ohci kmod-usb2 \
+                     hostapd-mbedtls wpa-supplicant-mbedtls \
+                     kmod-mt7915e kmod-mt7916-firmware airoha-en7523-kite-npu-firmware
+endef
+TARGET_DEVICES += zyxel_px3321-t1

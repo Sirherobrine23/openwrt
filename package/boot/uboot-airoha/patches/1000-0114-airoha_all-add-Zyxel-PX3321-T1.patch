@@ -1,0 +1,313 @@
+From 457def6a7d2145ffc3d281eb88fa08c6f0220e0f Mon Sep 17 00:00:00 2001
+From: Gilson Olegario <gilsonolegario@gmail.com>
+Date: Wed, 2 Sep 2026 18:55:00 -0300
+Subject: [PATCH] add Zyxel PX3321-T1
+
+Signed-off-by: Gilson Olegario <gilsonolegario@gmail.com>
+---
+ configs/en7523-zyxel_px3321_t1_defconfig           |  88 ++++++++++++
+ defenvs/en7523-zyxel_px3321_t1_env                 |  42 ++++++
+ .../src/arm/airoha/en7523-zyxel_px3321_t1.dts      | 156 +++++++++++++++++++++
+ 3 files changed, 286 insertions(+)
+
+diff --git a/configs/en7523-zyxel_px3321_t1_defconfig b/configs/en7523-zyxel_px3321_t1_defconfig
+new file mode 100644
+--- /dev/null
++++ b/configs/en7523-zyxel_px3321_t1_defconfig
+@@ -0,0 +1,88 @@
++CONFIG_ARM=y
++CONFIG_POSITION_INDEPENDENT=y
++CONFIG_GIC_V3_ITS=y
++CONFIG_SYS_ARCH_TIMER=y
++CONFIG_ARCH_AIROHA=y
++CONFIG_TEXT_BASE=0x81E00000
++CONFIG_SYS_MALLOC_F_LEN=0x4000
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_ENV_SIZE=0x4000
++CONFIG_DM_GPIO=y
++CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-zyxel_px3321_t1"
++CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_LOAD_ADDR=0x81800000
++CONFIG_BUILD_TARGET="u-boot.bin"
++CONFIG_FIT=y
++CONFIG_FIT_VERBOSE=y
++CONFIG_BOOTDELAY=3
++CONFIG_DEFAULT_FDT_FILE="en7523-zyxel_px3321_t1"
++CONFIG_SYS_PBSIZE=1049
++CONFIG_SYS_CONSOLE_IS_IN_ENV=y
++CONFIG_HUSH_PARSER=y
++CONFIG_SYS_PROMPT="U-Boot> "
++CONFIG_SYS_MAXARGS=8
++CONFIG_CMD_BOOTZ=y
++CONFIG_CMD_BOOTMENU=y
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_XIMG is not set
++CONFIG_CMD_BIND=y
++CONFIG_CMD_BIN2MAC=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MTD=y
++CONFIG_CMD_PART=y
++# CONFIG_CMD_SETEXPR is not set
++CONFIG_CMD_TFTPPUT=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_EXT4=y
++CONFIG_CMD_FAT=y
++CONFIG_CMD_FS_GENERIC=y
++CONFIG_CMD_MTDPARTS=y
++CONFIG_CMD_LOG=y
++CONFIG_CMD_UBI=y
++CONFIG_OF_UPSTREAM=y
++CONFIG_ENV_OVERWRITE=y
++# CONFIG_ENV_IS_IN_MTD is not set
++CONFIG_ENV_IS_IN_UBI=y
++CONFIG_ENV_REDUNDANT=y
++CONFIG_ENV_UBI_PART="ubi"
++CONFIG_ENV_UBI_VOLUME="ubootenv"
++CONFIG_ENV_UBI_VOLUME_REDUND="ubootenv2"
++CONFIG_ENV_RELOC_GD_ENV_ADDR=y
++CONFIG_ENV_USE_DEFAULT_ENV_TEXT_FILE=y
++CONFIG_ENV_DEFAULT_ENV_TEXT_FILE="defenvs/en7523-zyxel_px3321_t1_env"
++CONFIG_ENV_VARS_UBOOT_RUNTIME_CONFIG=y
++CONFIG_IPV6=y
++CONFIG_NET_RANDOM_ETHADDR=y
++CONFIG_SYS_RX_ETH_BUFFER=8
++CONFIG_REGMAP=y
++CONFIG_BUTTON=y
++CONFIG_BUTTON_GPIO=y
++CONFIG_CLK=y
++CONFIG_DMA=y
++CONFIG_SYS_I2C_MT7621=y
++CONFIG_LED=y
++CONFIG_LED_BOOT=y
++CONFIG_LED_BLINK=y
++CONFIG_LED_SW_BLINK=y
++CONFIG_LED_GPIO=y
++# CONFIG_MMC is not set
++CONFIG_MTD=y
++CONFIG_DM_MTD=y
++CONFIG_MTD_SPI_NAND=y
++CONFIG_UBI_BLOCK=y
++CONFIG_DM_MDIO=y
++CONFIG_AIROHA_ETH=y
++CONFIG_PHY=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_AIROHA_EN7523=y
++CONFIG_RAM=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_AIROHA_SNFI_SPI=y
++# CONFIG_UBIFS_SILENCE_MSG is not set
++CONFIG_FS_SQUASHFS=y
++CONFIG_SHA512=y
++CONFIG_LZMA=y
++# CONFIG_VPL_LZMA is not set
+diff --git a/defenvs/en7523-zyxel_px3321_t1_env b/defenvs/en7523-zyxel_px3321_t1_env
+new file mode 100644
+--- /dev/null
++++ b/defenvs/en7523-zyxel_px3321_t1_env
+@@ -0,0 +1,42 @@
++loadaddr=0x85000000
++ipaddr=192.168.1.1
++serverip=192.168.1.10
++bootled_pwr=green:power
++
++bootconf=config-1
++bootfile=openwrt-airoha-en7523-zyxel_px3321-t1-initramfs-kernel.bin
++bootloaderfile=openwrt-airoha-en7523-zyxel_px3321-t1-tcboot.bin
++
++boot_tftp=tftpboot $loadaddr $bootfile && bootm $loadaddr#$bootconf
++ubi_read_openwrt=ubi read $loadaddr fit
++
++boot_openwrt=led $bootled_pwr blink 255; run ubi_read_openwrt && bootm $loadaddr#$bootconf || echo Install openwrt ; run boot_tftp; led $bootled_pwr on
++boot_ubi=ubi part ubi && run boot_openwrt
++
++upgrade_uboot=\
++  mw.b 0x85000000 0xff 0x100000 && tftpboot 0x85000000 ${bootloaderfile} && \
++  mtd erase u-boot && mtd write u-boot 0x85000000
++
++format_ubi_part=\
++  ubi detach; \
++  mtd read spi-nand0 0x85100000 0xddc0000 0x240000 && \
++  mtd read spi-nand0 0x85340000 0x0000000 0x080000 && \
++  \
++  mtd erase ubi && ubi part ubi && \
++  ubi create ubootenv 0x4800 && \
++  ubi create ubootenv2 0x4800 && \
++  ubi create art 0x240000 && ubi write 0x85100000 art 0x240000 && \
++  env import -b 0x8517bffc 0x040000 ethaddr GponSerialNumber SerialNumber; \
++  saveenv && saveenv && run upgrade_uboot
++
++bootcmd=run boot_ubi
++bootdelay=3
++bootmenu_confirm_return=askenv - Press ENTER to return to menu ; bootmenu 20
++bootmenu_default=0
++bootmenu_delay=3
++bootmenu_title=      34m( ( ( mOpenWrt34m ) ) )
++bootmenu_0=Run default boot command.=run boot_openwrt
++bootmenu_1=Boot system via TFTP.=run boot_tftp ; run bootmenu_confirm_return
++bootmenu_2=Format UBI partition and install openwrt u-boot.=ubi info ubi && echo not require format again || run format_ubi_part && echo now install openwrt with initramfs
++bootmenu_3=Upgrade u-boot.=run upgrade_uboot
++bootmenu_5=Reboot.=reset
+diff --git a/dts/upstream/src/arm/airoha/en7523-zyxel_px3321_t1.dts b/dts/upstream/src/arm/airoha/en7523-zyxel_px3321_t1.dts
+new file mode 100644
+--- /dev/null
++++ b/dts/upstream/src/arm/airoha/en7523-zyxel_px3321_t1.dts
+@@ -0,0 +1,156 @@
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++/dts-v1/;
++
++/* Bootloader installs ATF here */
++/memreserve/ 0x80000000 0x200000;
++
++#include <dt-bindings/input/linux-event-codes.h>
++#include "en7523.dtsi"
++
++/ {
++	model = "Zyxel PX3321-T1";
++	compatible = "zyxel,px3321-t1", "airoha,en7523";
++
++	aliases {
++		serial0 = &uart1;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200 earlycon";
++		stdout-path = "serial0:115200n8";
++		linux,usable-memory-range = <0x80200000 0x1fe00000>;
++	};
++
++	keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		reset {
++			label = "reset";
++			linux,code = <KEY_RESTART>;
++			gpios = <&pinctrl 0 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++			debounce-interval = <60>;
++		};
++
++		wps {
++			label = "wps";
++			linux,code = <KEY_WPS_BUTTON>;
++			gpios = <&pinctrl 7 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++			debounce-interval = <60>;
++		};
++	};
++
++	leds {
++		compatible = "gpio-leds";
++
++		// Power (11) - green:power
++		led_power: led@11 {
++			label = "green:power";
++			gpios = <&pinctrl 11 GPIO_ACTIVE_LOW>;
++			default-state = "on";
++		};
++
++		// Internet/Inet (1) - green:wan_online
++		led@1 {
++			label = "green:wan_online";
++			gpios = <&pinctrl 1 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		// PON (10) - green:status (pon)
++		led@10 {
++			label = "green:status";
++			gpios = <&pinctrl 10 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		// LOS (3) - red:status-1 (los, ACTIVE_HIGH)
++		led@3 {
++			label = "red:status-1";
++			gpios = <&pinctrl 3 GPIO_ACTIVE_HIGH>;
++			default-state = "off";
++		};
++
++		// WLAN 2.4G (6) - green:wlan
++		led@6 {
++			label = "green:wlan";
++			gpios = <&pinctrl 6 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		// WLAN 5G (8) - green:wlan-1
++		led@8 {
++			label = "green:wlan-1";
++			gpios = <&pinctrl 8 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		// WPS 2G (26) - green:wps
++		led@26 {
++			label = "green:wps";
++			gpios = <&pinctrl 26 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		// WPS 5G (9) - green:wps-1
++		led@9 {
++			label = "green:wps-1";
++			gpios = <&pinctrl 9 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++
++		// Phone/VoIP (5) - green:phone (ACTIVE_HIGH)
++		led@5 {
++			label = "green:phone";
++			gpios = <&pinctrl 5 GPIO_ACTIVE_HIGH>;
++			default-state = "off";
++		};
++
++		// USB (27) - green:usb
++		led@27 {
++			label = "green:usb";
++			gpios = <&pinctrl 27 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++	};
++};
++
++&pinctrl {
++	status = "okay";
++};
++
++&pcie1 {
++	status = "okay";
++};
++
++&snfi {
++	status = "okay";
++};
++
++&eth {
++	status = "okay";
++};
++
++&gdm1 {
++	status = "okay";
++};
++
++&spi_nand {
++	partitions {
++		compatible = "fixed-partitions";
++		#address-cells = <1>;
++		#size-cells = <1>;
++
++		partition@0 {
++			label = "u-boot";
++			reg = <0x000000 0x100000>;
++		};
++
++		partition@100000 {
++			label = "ubi";
++			reg = <0x100000 0x000000>;
++		};
++	};
++};
