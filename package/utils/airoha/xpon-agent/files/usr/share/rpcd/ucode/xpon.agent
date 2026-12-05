@@ -1889,7 +1889,477 @@ function scan_veip_from_mib(mib_objects, omci_status) {
 	};
 }
 
-const methods = {
+const DIAG_MOD_SYS = '/sys/module/xpon_diag/parameters';
+const DIAG_DBG_DIR = '/sys/kernel/debug/xpon-diag';
+const DIAG_PARAMS = [ 'ploam_log', 'omci_log', 'omci_dump', 'dmesg_log', 'mask' ];
+
+function read_trimmed(path) {
+	let v = fs.readfile(path);
+	return v != null ? trim(v) : null;
+}
+
+function diag_parse_kv(text) {
+	let out = {};
+	if (!text)
+		return out;
+	for (let line in split(text, '\n')) {
+		let m = match(line, /^([a-zA-Z0-9_]+)=(.*)$/);
+		if (m) {
+			let n = int(m[2]);
+			out[m[1]] = (match(m[2], /^[0-9]+$/) && n != null) ? n : m[2];
+		}
+	}
+	return out;
+}
+
+function diag_is_loaded() {
+	return fs.stat(DIAG_MOD_SYS) != null;
+}
+
+function diag_ensure_debugfs() {
+	if (fs.stat(DIAG_DBG_DIR) == null && fs.stat('/sys/kernel/debug/devices_deferred') == null)
+		system([ '/bin/mount', '-t', 'debugfs', 'none', '/sys/kernel/debug' ]);
+}
+
+function diag_get_status() {
+	let loaded = diag_is_loaded();
+	let params = {};
+	let stats = {};
+
+	if (loaded) {
+		diag_ensure_debugfs();
+		for (let p in DIAG_PARAMS) {
+			let v = read_trimmed(`${DIAG_MOD_SYS}/${p}`);
+			if (v != null)
+				params[p] = (v == 'Y' || v == '1') ? 1 : ((v == 'N' || v == '0') ? 0 : (int(v) ?? 0));
+		}
+		stats = diag_parse_kv(fs.readfile(`${DIAG_DBG_DIR}/stats`));
+	}
+
+	return {
+		loaded,
+		available: loaded || (system([ '/sbin/modinfo', 'xpon-diag' ]) == 0),
+		params,
+		stats
+	};
+}
+
+function diag_write_param(name, val) {
+	if (index(DIAG_PARAMS, name) < 0)
+		return false;
+	let n = int(val);
+	if (n == null || n < 0 || n > 1000000)
+		return false;
+	return fs.writefile(`${DIAG_MOD_SYS}/${name}`, `${n}\n`) != null;
+}
+
+function run_capture_argv(argv) {
+	let p = fs.popen(argv, 'r');
+	if (!p)
+		return null;
+	let out = p.read('all');
+	p.close();
+	return out;
+}
+
+const XPONCTL_READ_SUBS = {
+	family: { rpc: 'family', mode: 'kv:family' },
+	devices: { rpc: 'devices', mode: 'json' },
+	overview: { rpc: 'overview', mode: 'json' },
+	status: { rpc: 'status', mode: 'kv:status' },
+	hw: { rpc: 'hw_status', mode: 'kv:hw' },
+	telemetry: { rpc: 'telemetry', mode: 'kv:telemetry' },
+	history: { rpc: 'telemetry_history', mode: 'json' },
+	crypto: { rpc: 'crypto', mode: 'kv:crypto' },
+	ploam: { rpc: 'ploam', mode: 'kv:ploam' },
+	tconts: { rpc: 'tconts', mode: 'json' },
+	gems: { rpc: 'gems', mode: 'json' },
+	rules: { rpc: 'rules', mode: 'json' },
+	unis: { rpc: 'unis', mode: 'json' },
+	endpoints: { rpc: 'endpoints', mode: 'json' },
+	links: { rpc: 'links', mode: 'json' }
+};
+
+function fmt_kv_obj(obj) {
+	let lines = [];
+	for (let k, v in (obj || {})) {
+		if (type(v) == 'object' || type(v) == 'array')
+			continue;
+		push(lines, sprintf('%-24s %s', replace(k, /_/g, '-'),
+				    (v == null || `${v}` == '') ? '-' : `${v}`));
+	}
+	return join('\n', lines);
+}
+
+function mask_diag_text(text, unmasked) {
+	if (unmasked || !text)
+		return text || '';
+	text = replace(text, /(option[[:space:]]+(password|reg_id|loid_password|pppoe_pass|key)[[:space:]]+')[^']*'/g, "$1<REDACTED>'");
+	text = replace(text, /("(password|reg_id|loid_password)":[[:space:]]*")[^"]*"/g, '$1<REDACTED>"');
+	text = replace(text, /((password|reg_id|loid_password)=)[^[:space:],]+/g, '$1<REDACTED>');
+	return text;
+}
+
+function diag_uint(value, max) {
+	if (value == null || !match(`${value}`, /^(?:0[xX][0-9a-fA-F]+|[0-9]+)$/))
+		return null;
+	let n = int(value, 0);
+	if (n == null || n < 0 || (max != null && n > max))
+		return null;
+	return n;
+}
+
+let methods;
+
+function diag_call_local(method_name, args) {
+	let m = methods?.[method_name];
+	if (!m)
+		return { _err: `unknown rpc method: ${method_name}` };
+	let err_payload = null;
+	let res = m.call({
+		args: args || {},
+		reply: function(payload) { err_payload = payload; }
+	});
+	if (err_payload != null)
+		return { _err: err_payload.error || 'operation failed' };
+	return res;
+}
+
+function diag_exec_xponctl(rest) {
+	let json_out = false;
+	let target = { device: -1, netdev: '' };
+	let i = 0;
+
+	while (i < length(rest) && (rest[i] == '--json' || rest[i] == '-j' ||
+	       rest[i] == '--device' || rest[i] == '-d' ||
+	       rest[i] == '--netdev' || rest[i] == '-n')) {
+		if (rest[i] == '--json' || rest[i] == '-j') {
+			json_out = true;
+		} else {
+			i++;
+			if (i >= length(rest))
+				return { error: `missing value for ${rest[i - 1]}` };
+			if (rest[i - 1] == '--device' || rest[i - 1] == '-d') {
+				let dev = diag_uint(rest[i], 0xffffffff);
+				if (dev == null)
+					return { error: `invalid device id: ${rest[i]}` };
+				target.device = dev;
+			} else {
+				target.netdev = rest[i];
+			}
+		}
+		i++;
+	}
+
+	if (i >= length(rest))
+		return { error: 'missing xponctl subcommand (try: overview, status, ploam, omci status, tconts, gems, rules)' };
+
+	let sub = rest[i];
+	let rpc_name = null;
+	let rpc_args = { device: target.device, netdev: target.netdev };
+	let mode = 'json';
+
+	if (XPONCTL_READ_SUBS[sub]) {
+		if (i + 1 != length(rest))
+			return { error: `unexpected extra arguments for xponctl ${sub}` };
+		rpc_name = XPONCTL_READ_SUBS[sub].rpc;
+		mode = XPONCTL_READ_SUBS[sub].mode;
+		if (sub == 'family' || sub == 'devices')
+			rpc_args = {};
+	} else if (sub == 'config' && i + 1 < length(rest)) {
+		let act = rest[i + 1];
+		if (act == 'list' && i + 2 == length(rest)) {
+			rpc_name = 'config_list';
+			mode = 'config';
+		} else if (act == 'get' && i + 3 == length(rest)) {
+			rpc_name = 'config_get';
+			rpc_args.key = rest[i + 2];
+			mode = 'kv:config';
+		} else {
+			return { error: 'only read-only xponctl config list|get <key> is permitted in Diagnostics CLI' };
+		}
+	} else if (sub == 'omci' && i + 1 < length(rest)) {
+		let act = rest[i + 1];
+		if (act == 'status' && i + 2 == length(rest)) {
+			rpc_name = 'omci_status';
+			mode = 'kv:status';
+		} else if (act == 'services' && i + 2 == length(rest)) {
+			rpc_name = 'omci_services';
+			mode = 'json';
+		} else if (act == 'mib' && i + 2 < length(rest)) {
+			let mact = rest[i + 2];
+			if (mact == 'list' && i + 3 == length(rest)) {
+				rpc_name = 'omci_mib_list';
+				mode = 'mib';
+			} else if (mact == 'show' && i + 5 == length(rest)) {
+				let cid = diag_uint(rest[i + 3], 0xffff);
+				let eid = diag_uint(rest[i + 4], 0xffff);
+				if (cid == null || eid == null)
+					return { error: 'invalid OMCI class/entity ID' };
+				rpc_name = 'omci_mib_get';
+				rpc_args.class_id = cid;
+				rpc_args.entity_id = eid;
+				mode = 'kv:object';
+			} else {
+				return { error: 'only read-only xponctl omci mib list|show <class> <entity> is permitted' };
+			}
+		} else {
+			return { error: 'only read-only xponctl omci status|services|mib list|mib show is permitted' };
+		}
+	} else if (sub == 'epon' && i + 1 < length(rest)) {
+		let act = rest[i + 1];
+		if (act == 'status' && i + 2 == length(rest)) {
+			rpc_name = 'oam_status';
+			mode = 'kv:status';
+		} else if (act == 'links' && i + 2 == length(rest)) {
+			rpc_name = 'links';
+			mode = 'json';
+		} else if (act == 'report-get' && i + 5 == length(rest)) {
+			let id = diag_uint(rest[i + 2], 0xffffffff);
+			let q = diag_uint(rest[i + 3], 255);
+			let st = diag_uint(rest[i + 4], 255);
+			if (id == null || q == null || st == null)
+				return { error: 'invalid epon report-get arguments' };
+			rpc_name = 'report_get';
+			rpc_args.id = id;
+			rpc_args.queue = q;
+			rpc_args.set = st;
+			mode = 'kv:report';
+		} else {
+			return { error: 'only read-only xponctl epon status|links|report-get is permitted' };
+		}
+	} else {
+		return { error: `unsupported or write-side xponctl subcommand '${sub}'; use the Configuration/OMCI/EPON tabs for changes` };
+	}
+
+	let result = diag_call_local(rpc_name, rpc_args);
+	if (result._err)
+		return { output: `xponctl: ${result._err}` };
+
+	if (json_out || mode == 'json')
+		return { output: sprintf('%J', result) };
+
+	if (mode == 'config') {
+		let lines = [ sprintf('%-22s %-20s %-14s', 'key', 'value', 'source') ];
+		for (let item in (result.details || []))
+			push(lines, sprintf('%-22s %-20s %-14s', item.name || item.key,
+					    (item.value == null || `${item.value}` == '') ? '-' : `${item.value}`,
+					    item.source_name || '-'));
+		return { output: join('\n', lines) };
+	}
+
+	if (mode == 'mib') {
+		let lines = [ sprintf('%-6s %-8s %-26s %-8s %s', 'class', 'entity', 'name', 'mask', 'data') ];
+		for (let item in (result.objects || []))
+			push(lines, sprintf('%-6d 0x%04x   %-26s 0x%04x   %s',
+					    item.class_id, item.entity_id, item.name || '-',
+					    item.present_mask || 0, item.data || '-'));
+		return { output: join('\n', lines) };
+	}
+
+	let parts = split(mode, ':');
+	let field = parts[1];
+	return { output: fmt_kv_obj(field == 'family' ? { family: result.family } : result[field]) };
+}
+
+function diag_build_report(compact, full, unmasked) {
+	let lines = [];
+	let mode_name = compact ? 'compact-olt' : (full ? 'full' : 'standard');
+	let sec = (title, body) => {
+		push(lines, '',
+		     '========================================================================',
+		     `## ${title}`,
+		     '========================================================================');
+		if (body != null && body != '')
+			push(lines, trim(mask_diag_text(body, unmasked)));
+	};
+
+	push(lines, '# Airoha xPON Diagnostic Report',
+	     `Generated: ${trim(run_capture_argv([ '/bin/date', '-Iseconds' ]) || run_capture_argv([ '/bin/date' ]) || '')}`,
+	     `Mode: ${mode_name} | Secrets: ${unmasked ? 'unmasked' : 'masked'}`);
+
+	let sys_parts = [
+		trim(run_capture_argv([ '/bin/uname', '-a' ]) || ''),
+		trim(fs.readfile('/etc/openwrt_release') || ''),
+		(read_trimmed('/tmp/sysinfo/board_name') ? `board_name=${read_trimmed('/tmp/sysinfo/board_name')}` : ''),
+		(read_trimmed('/tmp/sysinfo/model') ? `model=${read_trimmed('/tmp/sysinfo/model')}` : ''),
+		trim(run_capture_argv([ '/usr/bin/uptime' ]) || '')
+	];
+	sec('System & Board', join('\n', filter(sys_parts, (x) => length(x) > 0)));
+
+	let ctl_cmds = [
+		[ 'xponctl status', [ 'status' ] ],
+		[ 'xponctl hw', [ 'hw' ] ],
+		[ 'xponctl telemetry', [ 'telemetry' ] ],
+		[ 'xponctl ploam', [ 'ploam' ] ],
+		[ 'xponctl omci status', [ 'omci', 'status' ] ],
+		[ 'xponctl tconts', [ 'tconts' ] ],
+		[ 'xponctl gems', [ 'gems' ] ],
+		[ 'xponctl rules', [ 'rules' ] ],
+		[ 'xponctl config list', [ 'config', 'list' ] ]
+	];
+	if (!compact) {
+		push(ctl_cmds, [ 'xponctl omci services', [ 'omci', 'services' ] ]);
+		push(ctl_cmds, [ 'xponctl unis', [ 'unis' ] ]);
+	}
+	if (full)
+		push(ctl_cmds, [ 'xponctl omci mib list', [ 'omci', 'mib', 'list' ] ]);
+
+	for (let entry in ctl_cmds) {
+		let r = diag_exec_xponctl(entry[1]);
+		sec(entry[0], r.output || r.error || '');
+	}
+
+	if (diag_is_loaded()) {
+		diag_ensure_debugfs();
+		let diag_parts = [ trim(run_capture_argv([ '/usr/sbin/xpon-diag', 'status' ]) || '') ];
+		let snap = fs.readfile(`${DIAG_DBG_DIR}/snapshot`);
+		let trace = fs.readfile(`${DIAG_DBG_DIR}/trace`);
+		if (snap)
+			push(diag_parts, '\n--- snapshot ---\n' + trim(snap));
+		if (trace)
+			push(diag_parts, '\n--- trace ---\n' + trim(trace));
+		sec('xpon-diag Kernel Tracer', join('\n', diag_parts));
+	} else {
+		sec('xpon-diag Kernel Tracer', 'xpon-diag module is not loaded (run: xpon-diag start)');
+	}
+
+	sec('/etc/config/xpon', fs.readfile('/etc/config/xpon') || 'not present');
+
+	if (!compact) {
+		sec('ip -s link show', run_capture_argv([ '/sbin/ip', '-s', 'link', 'show' ]) || '');
+		let ifs = run_capture_argv([ '/sbin/ifstatus', 'wan' ]);
+		if (ifs)
+			sec('ifstatus wan', ifs);
+	}
+
+	let dmesg_out = run_capture_argv([ '/bin/dmesg' ]) || '';
+	if (!full) {
+		let matched = [];
+		for (let line in split(dmesg_out, '\n')) {
+			if (match(line, /xpon|gpon|ploam|omci|bob|ux3320|airoha|eth1|sfp|onu|gem|tcont/i))
+				push(matched, line);
+		}
+		if (length(matched) > 250)
+			matched = slice(matched, length(matched) - 250);
+		dmesg_out = join('\n', matched);
+	}
+	sec('Kernel Log (xPON / GPON / OMCI / BoB / ETH)', dmesg_out);
+
+	return join('\n', lines) + '\n';
+}
+
+function build_diag_cli_spec(raw_cmd) {
+	let s = trim(raw_cmd || '');
+	if (!s)
+		return { error: 'empty command (try: help, xpon-report --full, xponctl overview, xpon-diag trace, dmesg --xpon)' };
+
+	let tokens = [];
+	for (let part in split(s, /[ \t]+/)) {
+		if (!length(part))
+			continue;
+		if (!match(part, /^[a-zA-Z0-9._:=+-]+$/))
+			return { error: `disallowed character in token: ${part}` };
+		push(tokens, part);
+	}
+	if (!length(tokens))
+		return { error: 'empty command' };
+
+	let bin = tokens[0];
+	let rest = slice(tokens, 1);
+
+	if (bin == 'help' || bin == '?')
+		return { builtin: 'help' };
+
+	if (bin == 'xponctl')
+		return { builtin: 'xponctl', rest };
+
+	if (bin == 'xpon-diag') {
+		if (!length(rest))
+			return { argv: [ '/usr/sbin/xpon-diag', 'status' ] };
+		let sub = rest[0];
+		if (sub != 'start' && sub != 'stop' && sub != 'status' &&
+		    sub != 'trace' && sub != 'snapshot' && sub != 'summary' &&
+		    sub != 'stats' && sub != 'reset' && sub != 'help' &&
+		    sub != '--help' && sub != '-h')
+			return { error: `unknown xpon-diag subcommand: ${sub}` };
+		let argv = [ '/usr/sbin/xpon-diag', sub ];
+		if (sub == 'start') {
+			let j = 1;
+			while (j < length(rest)) {
+				let opt = rest[j];
+				if (opt == '--dmesg' || opt == '--unmasked' || opt == '--no-dump') {
+					push(argv, opt);
+				} else if ((opt == '--ploam' || opt == '--omci') && j + 1 < length(rest) && match(rest[j + 1], /^[0-9]+$/)) {
+					push(argv, opt, rest[j + 1]);
+					j++;
+				} else {
+					return { error: `invalid xpon-diag start option: ${opt}` };
+				}
+				j++;
+			}
+		} else if (length(rest) > 1) {
+			return { error: `unexpected arguments for xpon-diag ${sub}` };
+		}
+		return { argv };
+	}
+
+	if (bin == 'xpon-report') {
+		let compact = false, full = false, unmasked = false;
+		for (let opt in rest) {
+			if (opt == '--compact' || opt == '-O')
+				compact = true;
+			else if (opt == '--full' || opt == '-f')
+				full = true;
+			else if (opt == '--unmasked' || opt == '-u')
+				unmasked = true;
+			else
+				return { error: `invalid xpon-report option: ${opt} (supported: --compact, --full, --unmasked)` };
+		}
+		return { builtin: 'xpon-report', compact, full, unmasked };
+	}
+
+	if (bin == 'dmesg') {
+		let xpon_only = false;
+		for (let opt in rest) {
+			if (opt == '--xpon' || opt == '-x' || opt == 'xpon')
+				xpon_only = true;
+			else
+				return { error: `invalid dmesg option: ${opt} (supported: dmesg, dmesg --xpon)` };
+		}
+		return { argv: [ '/bin/dmesg' ], filter_xpon: xpon_only };
+	}
+
+	if (bin == 'ip') {
+		let argv = [ '/sbin/ip' ];
+		let i = 0;
+		if (i < length(rest) && rest[i] == '-s') {
+			push(argv, '-s');
+			i++;
+		}
+		if (i < length(rest) && (rest[i] == 'link' || rest[i] == 'addr' || rest[i] == 'address' || rest[i] == 'route')) {
+			push(argv, rest[i]);
+			i++;
+			if (i < length(rest) && rest[i] == 'show')
+				i++;
+			push(argv, 'show');
+			if (i < length(rest) && rest[i] == 'dev' && i + 1 < length(rest)) {
+				push(argv, 'dev', rest[i + 1]);
+				i += 2;
+			}
+			if (i == length(rest))
+				return { argv };
+		}
+		return { error: 'only read-only ip [-s] link|addr|route [show [dev IFACE]] is permitted' };
+	}
+
+	if (bin == 'ifstatus' && length(rest) == 1)
+		return { argv: [ '/sbin/ifstatus', rest[0] ] };
+
+	return { error: `unsupported command '${bin}' (run 'help' for allowed diagnostic commands)` };
+}
+
+methods = {
 	family: {
 		call: function(request) {
 			let f = xpon.family();
@@ -2465,6 +2935,148 @@ const methods = {
 				netdev: results[0].netdev,
 				applied: results[0].applied,
 				devices: results
+			};
+		}
+	},
+
+	diag_status: {
+		args: {},
+		call: function() {
+			return diag_get_status();
+		}
+	},
+
+	diag_control: {
+		args: {
+			action: '',
+			ploam_log: -1,
+			omci_log: -1,
+			omci_dump: -1,
+			dmesg_log: -1,
+			mask: -1
+		},
+		call: function(request) {
+			let act = request.args.action || '';
+			if (act == 'load') {
+				diag_ensure_debugfs();
+				if (!diag_is_loaded()) {
+					let argv = [ '/sbin/modprobe', 'xpon-diag' ];
+					for (let p in DIAG_PARAMS) {
+						let v = request.args[p];
+						if (v != null && v >= 0 && v <= 1000000)
+							push(argv, `${p}=${int(v)}`);
+					}
+					if (system(argv) != 0)
+						return reply_error(request, { error: 'modprobe xpon-diag failed' });
+				}
+			} else if (act == 'unload') {
+				if (diag_is_loaded()) {
+					if (system([ '/sbin/rmmod', 'xpon_diag' ]) != 0 &&
+					    system([ '/sbin/modprobe', '-r', 'xpon-diag' ]) != 0)
+						return reply_error(request, { error: 'unload xpon-diag failed' });
+				}
+			} else if (act == 'clear') {
+				if (!diag_is_loaded())
+					return reply_error(request, { error: 'xpon-diag is not loaded' });
+				diag_ensure_debugfs();
+				if (fs.writefile(`${DIAG_DBG_DIR}/trace`, 'clear\n') == null)
+					return reply_error(request, { error: 'failed to clear trace ring' });
+			} else if (act == 'set') {
+				if (!diag_is_loaded())
+					return reply_error(request, { error: 'xpon-diag is not loaded' });
+				for (let p in DIAG_PARAMS) {
+					let v = request.args[p];
+					if (v != null && v >= 0)
+						diag_write_param(p, v);
+				}
+			} else {
+				return reply_error(request, { error: `unknown diag action: ${act}` });
+			}
+			return diag_get_status();
+		}
+	},
+
+	diag_trace: {
+		args: { kind: 'trace' },
+		call: function(request) {
+			if (!diag_is_loaded())
+				return { loaded: false, content: '' };
+			diag_ensure_debugfs();
+			let kind = (request.args.kind == 'snapshot') ? 'snapshot' : 'trace';
+			let content = fs.readfile(`${DIAG_DBG_DIR}/${kind}`) || '';
+			return {
+				loaded: true,
+				kind,
+				content,
+				stats: diag_parse_kv(fs.readfile(`${DIAG_DBG_DIR}/stats`))
+			};
+		}
+	},
+
+	diag_report: {
+		args: { compact: false, full: false, unmasked: false },
+		call: function(request) {
+			return {
+				compact: !!request.args.compact,
+				full: !!request.args.full,
+				unmasked: !!request.args.unmasked,
+				content: diag_build_report(!!request.args.compact,
+							   !!request.args.full,
+							   !!request.args.unmasked)
+			};
+		}
+	},
+
+	diag_cli: {
+		args: { command: '' },
+		call: function(request) {
+			let spec = build_diag_cli_spec(request.args.command);
+			if (spec.error)
+				return reply_error(request, { error: spec.error });
+			if (spec.builtin == 'help') {
+				return {
+					command: 'help',
+					output: join('\n', [
+						'Allowed read-only & diagnostic commands:',
+						'  xpon-report [--full | --compact] [--unmasked]',
+						'  xpon-diag   [start [--dmesg] [--unmasked] [--no-dump] [--ploam N] [--omci N] | stop | status | trace | snapshot | summary | stats | reset]',
+						'  xponctl     [--json] <overview | status | hw | telemetry | history | crypto | ploam | tconts | gems | rules | unis | endpoints | links>',
+						'  xponctl     config list | config get <key> | omci status | omci services | omci mib list | omci mib show <cls> <ent> | epon status|links',
+						'  dmesg       [--xpon]',
+						'  ip          [-s] <link | addr | route> [show [dev IFACE]]',
+						'  ifstatus    <interface>'
+					])
+				};
+			}
+			if (spec.builtin == 'xponctl') {
+				let res = diag_exec_xponctl(spec.rest);
+				if (res.error)
+					return reply_error(request, { error: res.error });
+				return {
+					command: 'xponctl ' + join(' ', spec.rest),
+					output: res.output || ''
+				};
+			}
+			if (spec.builtin == 'xpon-report') {
+				return {
+					command: request.args.command,
+					output: diag_build_report(spec.compact, spec.full, spec.unmasked)
+				};
+			}
+			let out = run_capture_argv(spec.argv);
+			if (out == null)
+				return reply_error(request, { error: `failed to execute ${spec.argv[0]}` });
+			if (spec.filter_xpon) {
+				let matched = [];
+				for (let line in split(out, '\n')) {
+					if (match(line, /xpon|gpon|ploam|omci|bob|ux3320|airoha|eth1|sfp|onu|gem|tcont/i))
+						push(matched, line);
+				}
+				out = join('\n', matched);
+			}
+			return {
+				command: join(' ', spec.argv),
+				output: out
 			};
 		}
 	}

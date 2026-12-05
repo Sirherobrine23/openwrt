@@ -125,11 +125,28 @@ function notifyErr(op, err) {
 	ui.addNotification(null, E('p', {}, _('%s failed: %s').format(op, err?.message || err)), 'error');
 }
 
+function injectStyle() {
+	if (document.getElementById('xpon-net-style'))
+		return;
+	document.head.appendChild(E('style', { id: 'xpon-net-style' }, [
+		'.xpon-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px}',
+		'.xpon-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
+		'.xpon-mono{font-family:monospace;font-size:12px;overflow-wrap:anywhere}',
+		'.xpon-stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:0 0 14px}',
+		'.xpon-box{border:1px solid var(--border-color-medium,#d4d4d4);border-radius:6px;padding:12px 14px;background:var(--background-color-high,#fff)}',
+		'.xpon-box h3,.xpon-box h4{margin:0 0 8px}',
+		'.xpon-report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:8px 0 10px}',
+		'.xpon-report-grid label{display:block;font-size:12px;opacity:.78;margin-bottom:3px}',
+		'.xpon-diag-console{width:100%;font-family:monospace;font-size:12px;line-height:1.4;white-space:pre}'
+	].join('')));
+}
+
 function kvTable(rows) {
 	return E('table', { 'class': 'table' }, rows.map(function(r) {
+		var val = (r[1] instanceof Node || Array.isArray(r[1])) ? r[1] : txt(r[1]);
 		return E('tr', { 'class': 'tr' }, [
 			E('td', { 'class': 'td left', 'width': '33%' }, r[0]),
-			E('td', { 'class': 'td left' }, txt(r[1]))
+			E('td', { 'class': 'td left' }, val)
 		]);
 	}));
 }
@@ -1053,6 +1070,408 @@ return view.extend({
 		};
 	},
 
+	renderDiagTab: function() {
+		var statusTableWrap = E('div', {});
+		var currentRawText = '';
+		var currentCmd = 'xpon-report --full';
+		var cmdHistory = [];
+		var histIdx = -1;
+
+		var pOmciDump = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox', 'checked': true });
+		var pDmesgLog = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox' });
+		var pMask = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox', 'checked': true });
+		var pPloamLog = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '0', 'max': '100000', 'value': '500', 'style': 'width:90px' });
+		var pOmciLog = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '0', 'max': '100000', 'value': '2000', 'style': 'width:90px' });
+
+		var cliInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'value': 'xpon-report --full',
+			'placeholder': 'xpon-report --full | xponctl overview | xpon-diag trace | dmesg --xpon',
+			'style': 'flex:1;min-width:260px;font-family:monospace'
+		});
+		var filterInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': _('Filter output lines...'),
+			'style': 'width:220px'
+		});
+		var consoleMeta = E('span', { 'class': 'xpon-mono', 'style': 'opacity:.78' }, '');
+		var consoleArea = E('textarea', {
+			'id': 'xpon-diag-console',
+			'class': 'xpon-diag-console',
+			'readonly': 'readonly',
+			'wrap': 'off',
+			'rows': '26'
+		}, [ _('Loading full diagnostics...') ]);
+
+		function triggerDownload(filename, mime, content) {
+			var blob = new Blob([ content ], { type: mime });
+			var url = URL.createObjectURL(blob);
+			var a = document.createElement('a');
+			a.href = url;
+			a.download = filename;
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+			setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+		}
+
+		function tsSlug() {
+			return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+		}
+
+		function readParamArgs() {
+			return [
+				parseUint(pPloamLog.value, 100000) ?? 500,
+				parseUint(pOmciLog.value, 100000) ?? 2000,
+				pOmciDump.checked ? 1 : 0,
+				pDmesgLog.checked ? 1 : 0,
+				pMask.checked ? 1 : 0
+			];
+		}
+
+		function applyConsoleFilter() {
+			var needle = (filterInput.value || '').trim().toLowerCase();
+			var lines = currentRawText ? currentRawText.split('\n') : [];
+			var out = needle ? lines.filter(function(l) {
+				return l.toLowerCase().indexOf(needle) !== -1;
+			}) : lines;
+			consoleArea.value = out.join('\n');
+			consoleArea.rows = Math.max(18, Math.min(40, out.length + 1));
+			consoleMeta.textContent = needle ?
+				_('%s — showing %d / %d lines').format(currentCmd, out.length, lines.length) :
+				_('%s — %d lines').format(currentCmd, lines.length);
+		}
+
+		function setConsoleOutput(cmdLabel, bodyText) {
+			currentCmd = cmdLabel;
+			currentRawText = '# ' + cmdLabel + '\n' + (bodyText || '');
+			applyConsoleFilter();
+		}
+
+		function runCli(cmdStr) {
+			var cmd = String(cmdStr || cliInput.value || '').trim();
+			if (!cmd)
+				return Promise.resolve();
+			cliInput.value = cmd;
+			if (cmdHistory[cmdHistory.length - 1] !== cmd)
+				cmdHistory.push(cmd);
+			histIdx = cmdHistory.length;
+			consoleArea.value = '# ' + cmd + '\n' + _('Running...');
+			return xpon.diagCli(cmd).then(function(res) {
+				setConsoleOutput(cmd, (res && res.output != null) ? res.output : '');
+				if (cmd.indexOf('xpon-diag') === 0)
+					return refreshStatus();
+			}).catch(function(e) {
+				setConsoleOutput(cmd, _('Error: %s').format(e?.message || e));
+			});
+		}
+
+		function paintStatus(st) {
+			st = st || {};
+			var loaded = !!st.loaded;
+			var avail = !!st.available;
+			var prm = st.params || {};
+			var stats = st.stats || {};
+
+			if (loaded) {
+				if (prm.omci_dump != null) pOmciDump.checked = !!prm.omci_dump;
+				if (prm.dmesg_log != null) pDmesgLog.checked = !!prm.dmesg_log;
+				if (prm.mask != null) pMask.checked = !!prm.mask;
+				if (prm.ploam_log != null) pPloamLog.value = String(prm.ploam_log);
+				if (prm.omci_log != null) pOmciLog.value = String(prm.omci_log);
+			}
+
+			var rows = [
+				[ _('Kernel Tracer (xpon-diag.ko)'),
+				  loaded ? _('Loaded (%s B ring used, %s dropped)').format(txt(stats.ring_used, '0'), txt(stats.ring_dropped, '0'))
+				         : (avail ? _('Unloaded (idle, zero runtime overhead)') : _('Module missing (install kmod-xpon-diag)')) ]
+			];
+			if (loaded) {
+				rows.push([ _('PLOAM RX / TX / State'), '%s / %s / %s'.format(txt(stats.ploam_rx, '0'), txt(stats.ploam_tx, '0'), txt(stats.ploam_state, '0')) ]);
+				rows.push([ _('OMCI RX / TX / Faked / Errors'), '%s / %s / %s / %s'.format(txt(stats.omci_rx, '0'), txt(stats.omci_tx, '0'), txt(stats.omci_faked, '0'), txt(stats.omci_err, '0')) ]);
+				rows.push([ _('T-CONT / GEM Events'), '%s / %s'.format(txt(stats.tcont_ev, '0'), txt(stats.gem_ev, '0')) ]);
+			}
+			rows.push([ _('Controls'), E('div', { 'class': 'xpon-filters' }, [
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-apply',
+					'disabled': loaded || !avail,
+					'click': function() {
+						var args = readParamArgs();
+						return xpon.diagControl('load', args[0], args[1], args[2], args[3], args[4])
+							.then(function(next) { paintStatus(next); return runCli('xpon-diag trace'); })
+							.catch(function(e) { notifyErr(_('Load xpon-diag'), e); });
+					}
+				}, _('Load Module')),
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-reset',
+					'disabled': !loaded,
+					'click': function() {
+						return xpon.diagControl('unload', -1, -1, -1, -1, -1)
+							.then(function(next) { paintStatus(next); })
+							.catch(function(e) { notifyErr(_('Unload xpon-diag'), e); });
+					}
+				}, _('Unload Module')),
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-negative',
+					'disabled': !loaded,
+					'click': function() {
+						return xpon.diagControl('clear', -1, -1, -1, -1, -1)
+							.then(function(next) { paintStatus(next); return runCli('xpon-diag trace'); })
+							.catch(function(e) { notifyErr(_('Clear trace'), e); });
+					}
+				}, _('Clear Ring')),
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-neutral',
+					'click': refreshStatus
+				}, _('Refresh'))
+			]) ]);
+
+			dom.content(statusTableWrap, kvTable(rows));
+		}
+
+		function refreshStatus() {
+			return xpon.diagStatus().then(paintStatus).catch(function(e) { notifyErr(_('Diagnostics status'), e); });
+		}
+
+		function refreshAll() {
+			return Promise.all([
+				refreshStatus(),
+				runCli(currentCmd || 'xpon-report --full')
+			]);
+		}
+
+		cliInput.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				runCli(cliInput.value);
+			} else if (ev.key === 'ArrowUp' && cmdHistory.length) {
+				ev.preventDefault();
+				histIdx = Math.max(0, histIdx - 1);
+				cliInput.value = cmdHistory[histIdx] || '';
+			} else if (ev.key === 'ArrowDown' && cmdHistory.length) {
+				ev.preventDefault();
+				histIdx = Math.min(cmdHistory.length, histIdx + 1);
+				cliInput.value = cmdHistory[histIdx] || '';
+			}
+		});
+		filterInput.addEventListener('input', applyConsoleFilter);
+
+		var presets = [
+			[ _('Full Details (xpon-report)'), 'xpon-report --full' ],
+			[ _('Compact OLT Report'), 'xpon-report --compact' ],
+			[ _('xpon-diag trace'), 'xpon-diag trace' ],
+			[ _('xpon-diag snapshot'), 'xpon-diag snapshot' ],
+			[ _('xponctl overview'), 'xponctl overview' ],
+			[ _('xponctl ploam'), 'xponctl ploam' ],
+			[ _('xponctl omci status'), 'xponctl omci status' ],
+			[ _('xponctl tconts'), 'xponctl tconts' ],
+			[ _('xponctl gems'), 'xponctl gems' ],
+			[ _('xponctl rules'), 'xponctl rules' ],
+			[ _('dmesg (xPON)'), 'dmesg --xpon' ],
+			[ _('help'), 'help' ]
+		];
+
+		var tracerSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('xpon-diag Kernel Tracer')),
+			E('div', { 'class': 'cbi-section-descr' },
+				_('Optional loadable tracer capturing PLOAM, O-state, OMCI RX/TX, T-CONT and GEM events into an in-memory debugfs ring buffer.')),
+			statusTableWrap,
+			E('div', { 'class': 'cbi-section-node', 'style': 'margin-top:10px' }, [
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Tracer options')),
+					E('div', { 'class': 'cbi-value-field' }, [
+						E('div', { 'class': 'xpon-filters', 'style': 'gap:14px;margin-bottom:6px' }, [
+							E('label', {}, [ pOmciDump, ' ', _('Dump full OMCI hex PDUs') ]),
+							E('label', {}, [ pDmesgLog, ' ', _('Mirror to dmesg') ]),
+							E('label', {}, [ pMask, ' ', _('Mask secrets') ])
+						]),
+						E('div', { 'class': 'xpon-filters' }, [
+							E('label', {}, [ _('PLOAM budget:'), ' ', pPloamLog ]),
+							E('label', {}, [ _('OMCI budget:'), ' ', pOmciLog ]),
+							E('button', {
+								'type': 'button',
+								'class': 'cbi-button cbi-button-action',
+								'click': function() {
+									var args = readParamArgs();
+									return xpon.diagControl('set', args[0], args[1], args[2], args[3], args[4])
+										.then(function(st) {
+											paintStatus(st);
+											ui.addNotification(null, E('p', {}, _('Updated xpon-diag parameters.')), 'info');
+										})
+										.catch(function(e) { notifyErr(_('Apply tracer options'), e); });
+								}
+							}, _('Apply Options'))
+						])
+					])
+				])
+			])
+		]);
+
+		var cliSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Diagnostics Console & Full Details')),
+			E('div', { 'class': 'cbi-section-descr' },
+				_('Run read-only xponctl, xpon-diag, xpon-report, dmesg, and ip commands directly from this tab.')),
+			E('div', { 'class': 'xpon-filters', 'style': 'margin-bottom:8px' }, [
+				E('span', { 'class': 'xpon-mono', 'style': 'font-weight:700' }, '#'),
+				cliInput,
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-action',
+					'click': function() { return runCli(cliInput.value); }
+				}, _('Run')),
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-neutral',
+					'click': refreshAll
+				}, _('Refresh'))
+			]),
+			E('div', { 'class': 'xpon-filters', 'style': 'margin-bottom:10px' }, presets.map(function(p) {
+				return E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-neutral',
+					'click': function() { return runCli(p[1]); }
+				}, p[0]);
+			})),
+			E('div', { 'class': 'xpon-toolbar', 'style': 'margin-bottom:6px' }, [
+				E('div', { 'class': 'xpon-filters' }, [
+					E('label', {}, [ _('Filter:'), ' ', filterInput ]),
+					E('button', {
+						'type': 'button',
+						'class': 'cbi-button cbi-button-neutral',
+						'click': function() { consoleArea.scrollTop = consoleArea.scrollHeight; }
+					}, _('Scroll to tail')),
+					E('button', {
+						'type': 'button',
+						'class': 'cbi-button cbi-button-neutral',
+						'click': function() { consoleArea.scrollTop = 0; }
+					}, _('Scroll to head')),
+					E('button', {
+						'type': 'button',
+						'class': 'cbi-button cbi-button-neutral',
+						'click': function() { filterInput.value = ''; applyConsoleFilter(); }
+					}, _('Reset Filter'))
+				]),
+				consoleMeta
+			]),
+			consoleArea
+		]);
+
+		var downloadSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Download Reports & Logs')),
+			E('div', { 'class': 'cbi-section-descr' },
+				_('Export diagnostic bundles, kernel protocol traces, current console output, or full runtime state snapshots.')),
+			E('table', { 'class': 'table' }, [
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'width': '44%', 'style': 'font-weight:600' }, _('Full Diagnostics Report (Masked)')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-action',
+							'click': function() {
+								return xpon.diagReport(false, true, false).then(function(r) {
+									triggerDownload('xpon-full-report-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', r.content || '');
+								}).catch(function(e) { notifyErr(_('Full report'), e); });
+							}
+						}, _('Download xpon-full-report.txt'))
+					])
+				]),
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Compact OLT Report (Masked)')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-neutral',
+							'click': function() {
+								return xpon.diagReport(true, false, false).then(function(r) {
+									triggerDownload('xpon-olt-report-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', r.content || '');
+								}).catch(function(e) { notifyErr(_('Compact OLT report'), e); });
+							}
+						}, _('Download xpon-olt-report.txt'))
+					])
+				]),
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Full Report With Secrets (Unmasked)')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-neutral',
+							'click': function() {
+								return xpon.diagReport(false, true, true).then(function(r) {
+									triggerDownload('xpon-unmasked-report-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', r.content || '');
+								}).catch(function(e) { notifyErr(_('Unmasked report'), e); });
+							}
+						}, _('Download Unmasked Report'))
+					])
+				]),
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('xpon-diag Ring Trace')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-neutral',
+							'click': function() {
+								return xpon.diagTrace('trace').then(function(r) {
+									if (!r || !r.loaded)
+										throw new Error(_('xpon-diag module is not loaded'));
+									triggerDownload('xpon-diag-trace-' + tsSlug() + '.log', 'text/plain;charset=utf-8', r.content || '');
+								}).catch(function(e) { notifyErr(_('Trace download'), e); });
+							}
+						}, _('Download Trace Log'))
+					])
+				]),
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Current CLI Output')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-neutral',
+							'click': function() {
+								triggerDownload('xpon-cli-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', consoleArea.value || currentRawText || '');
+							}
+						}, _('Download Console Output'))
+					])
+				]),
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Runtime JSON Snapshot')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-neutral',
+							'click': function() {
+								return Promise.all([
+									xpon.overview(-1, ''),
+									xpon.diagStatus(),
+									xpon.diagTrace('trace')
+								]).then(function(res) {
+									var payload = JSON.stringify({
+										generated_at: new Date().toISOString(),
+										overview: res[0],
+										diag_status: res[1],
+										diag_trace: res[2]
+									}, null, 2);
+									triggerDownload('xpon-snapshot-' + tsSlug() + '.json', 'application/json;charset=utf-8', payload);
+								}).catch(function(e) { notifyErr(_('JSON snapshot'), e); });
+							}
+						}, _('Download JSON Snapshot'))
+					])
+				])
+			])
+		]);
+
+		refreshAll();
+
+		return {
+			node: E('div', {}, [ cliSection, tracerSection, downloadSection ]),
+			refresh: refreshAll
+		};
+	},
+
 	render: function(data) {
 		var devices = data[0] || [];
 		var overview = data[1] || {};
@@ -1070,6 +1489,7 @@ return view.extend({
 			var eponFormNode = rendered[1];
 			var omciPanel = self.renderOmciTab(devices, overview, mibList);
 			var eponPanel = self.renderEponTab(devices, overview, eponFormNode);
+			var diagPanel = self.renderDiagTab();
 
 			var tabGroup = E('div', {}, [
 				E('div', { 'data-tab': 'config', 'data-tab-title': _('Configuration') }, [
@@ -1080,6 +1500,9 @@ return view.extend({
 				]),
 				E('div', { 'data-tab': 'epon', 'data-tab-title': _('EPON') }, [
 					eponPanel.node
+				]),
+				E('div', { 'data-tab': 'diagnostics', 'data-tab-title': _('Diagnostics') }, [
+					diagPanel.node
 				])
 			]);
 

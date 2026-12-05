@@ -27,7 +27,10 @@
           "omci_mib_list",
           "omci_mib_get",
           "veip_scan",
-          "oam_status"
+          "oam_status",
+          "diag_status",
+          "diag_trace",
+          "diag_report"
         ]
       },
       "uci": ["xpon"]
@@ -48,7 +51,9 @@
           "omci_raw_tx",
           "oam_raw_tx",
           "sync_services",
-          "apply"
+          "apply",
+          "diag_control",
+          "diag_cli"
         ]
       },
       "uci": ["xpon"]

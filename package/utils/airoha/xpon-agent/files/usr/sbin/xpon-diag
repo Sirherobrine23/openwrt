@@ -1,0 +1,154 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# CLI helper for the loadable xpon-diag passive PLOAM/OMCI tracer module.
+
+set -eu
+
+MOD="xpon-diag"
+MOD_SYS="/sys/module/xpon_diag/parameters"
+DBG_DIR="/sys/kernel/debug/xpon-diag"
+
+usage() {
+	cat <<'EOF'
+Usage: xpon-diag <command> [options]
+
+Commands:
+  status                    Show module state, parameters, and counters
+  start [opts]              Load xpon-diag.ko and apply options:
+                              --dmesg        Also mirror events to dmesg
+                              --unmasked     Do not redact serial/password
+                              --no-dump      Omit raw hex PDU dumps
+                              --ploam N      PLOAM log budget (default 500)
+                              --omci N       OMCI log budget (default 2000)
+  stop                      Unload xpon-diag.ko (zero runtime overhead)
+  clear                     Clear ring buffer and reset counters
+  trace                     Print captured PLOAM/OMCI event ring buffer
+  snapshot                  Print current xPON device/PLOAM/OMCI/T-CONT/GEM snapshot
+  stats                     Print capture counters
+  set <param> <value>       Update runtime param (ploam_log|omci_log|omci_dump|dmesg_log|mask)
+EOF
+}
+
+is_loaded() {
+	[ -d "$MOD_SYS" ]
+}
+
+ensure_debugfs() {
+	if [ ! -d /sys/kernel/debug/xpon-diag ] && [ ! -f /sys/kernel/debug/devices_deferred ]; then
+		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
+	fi
+}
+
+cmd_status() {
+	if ! is_loaded; then
+		echo "state=unloaded"
+		if modinfo "$MOD" >/dev/null 2>&1; then
+			echo "available=1"
+		else
+			echo "available=0"
+		fi
+		return 0
+	fi
+	echo "state=loaded"
+	echo "available=1"
+	for p in ploam_log omci_log omci_dump dmesg_log mask; do
+		if [ -r "$MOD_SYS/$p" ]; then
+			printf "%s=%s\n" "$p" "$(cat "$MOD_SYS/$p")"
+		fi
+	done
+	ensure_debugfs
+	if [ -r "$DBG_DIR/stats" ]; then
+		cat "$DBG_DIR/stats"
+	fi
+}
+
+cmd_start() {
+	local dmesg=0 mask=1 dump=1 ploam=500 omci=2000
+
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--dmesg) dmesg=1 ;;
+			--unmasked) mask=0 ;;
+			--no-dump) dump=0 ;;
+			--ploam) shift; ploam="${1:-500}" ;;
+			--omci) shift; omci="${1:-2000}" ;;
+			-h|--help) usage; return 0 ;;
+			*) echo "Unknown option: $1" >&2; return 2 ;;
+		esac
+		shift
+	done
+
+	ensure_debugfs
+	if ! is_loaded; then
+		modprobe "$MOD" \
+			"ploam_log=$ploam" \
+			"omci_log=$omci" \
+			"omci_dump=$dump" \
+			"dmesg_log=$dmesg" \
+			"mask=$mask"
+	else
+		printf '%s\n' "$ploam" > "$MOD_SYS/ploam_log"
+		printf '%s\n' "$omci"  > "$MOD_SYS/omci_log"
+		printf '%s\n' "$dump"  > "$MOD_SYS/omci_dump"
+		printf '%s\n' "$dmesg" > "$MOD_SYS/dmesg_log"
+		printf '%s\n' "$mask"  > "$MOD_SYS/mask"
+	fi
+	cmd_status
+}
+
+cmd_stop() {
+	if is_loaded; then
+		rmmod xpon_diag 2>/dev/null || modprobe -r "$MOD"
+	fi
+	echo "state=unloaded"
+}
+
+cmd_set() {
+	local param="${1:-}" val="${2:-}"
+	case "$param" in
+		ploam_log|omci_log|omci_dump|dmesg_log|mask) ;;
+		*) echo "Invalid parameter: $param" >&2; return 2 ;;
+	esac
+	case "$val" in
+		''|*[!0-9]*) echo "Value must be a non-negative integer" >&2; return 2 ;;
+	esac
+	if ! is_loaded; then
+		echo "xpon-diag module is not loaded (run: xpon-diag start)" >&2
+		return 1
+	fi
+	printf '%s\n' "$val" > "$MOD_SYS/$param"
+	printf "%s=%s\n" "$param" "$(cat "$MOD_SYS/$param")"
+}
+
+cmd="${1:-status}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+	status) cmd_status ;;
+	start)  cmd_start "$@" ;;
+	stop)   cmd_stop ;;
+	clear)
+		ensure_debugfs
+		[ -w "$DBG_DIR/trace" ] || { echo "xpon-diag not loaded" >&2; exit 1; }
+		printf 'clear\n' > "$DBG_DIR/trace"
+		echo "cleared=1"
+		;;
+	trace)
+		ensure_debugfs
+		[ -r "$DBG_DIR/trace" ] || { echo "xpon-diag not loaded" >&2; exit 1; }
+		cat "$DBG_DIR/trace"
+		;;
+	snapshot)
+		ensure_debugfs
+		[ -r "$DBG_DIR/snapshot" ] || { echo "xpon-diag not loaded" >&2; exit 1; }
+		cat "$DBG_DIR/snapshot"
+		;;
+	stats)
+		ensure_debugfs
+		[ -r "$DBG_DIR/stats" ] || { echo "xpon-diag not loaded" >&2; exit 1; }
+		cat "$DBG_DIR/stats"
+		;;
+	set) cmd_set "$@" ;;
+	-h|--help|help) usage ;;
+	*) usage >&2; exit 2 ;;
+esac

@@ -48,6 +48,8 @@ define Package/xpon-agent/install
 	$(INSTALL_BIN) ./files/usr/share/rpcd/ucode/xpon.agent $(1)/usr/share/rpcd/ucode/
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./files/usr/sbin/xponctl $(1)/usr/sbin/
+	$(INSTALL_BIN) ./files/usr/sbin/xpon-diag $(1)/usr/sbin/
+	$(INSTALL_BIN) ./files/usr/sbin/xpon-report $(1)/usr/sbin/
 	$(INSTALL_DIR) $(1)/usr/share/xpon $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/usr/share/xpon/xpon-config-init.uc $(1)/usr/share/xpon/
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d

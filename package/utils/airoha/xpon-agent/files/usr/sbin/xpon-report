@@ -1,0 +1,146 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Collect a comprehensive, OLT-troubleshooting diagnostic bundle for Airoha xPON.
+
+set -u
+
+OUT=""
+COMPACT=0
+FULL=0
+UNMASKED=0
+
+usage() {
+	cat <<'EOF'
+Usage: xpon-report [-o FILE|-] [-O] [-f] [-u]
+
+Options:
+  -o FILE   Write report to FILE (use '-' for stdout; default /tmp/xpon-report-<ts>.txt)
+  -O        Compact OLT onboarding report (state, PLOAM/OMCI trace, T-CONTs/GEMs, key dmesg)
+  -f        Full report (also includes complete OMCI MIB dump and full dmesg)
+  -u        Unmasked mode (include GPON password, reg-id, LOID password; masked by default)
+  -h        Show this help
+EOF
+}
+
+while getopts "o:Ofuh" opt; do
+	case "$opt" in
+		o) OUT="$OPTARG" ;;
+		O) COMPACT=1 ;;
+		f) FULL=1 ;;
+		u) UNMASKED=1 ;;
+		h) usage; exit 0 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+done
+
+if [ -z "$OUT" ]; then
+	OUT="/tmp/xpon-report-$(date +%Y%m%d-%H%M%S).txt"
+fi
+
+sec() {
+	printf '\n========================================================================\n'
+	printf '## %s\n' "$1"
+	printf '========================================================================\n'
+}
+
+mask_stream() {
+	if [ "$UNMASKED" -eq 1 ]; then
+		cat
+	else
+		sed -E \
+			-e "s/(option (password|reg_id|loid_password|pppoe_pass|key) ')[^']*'/\1<REDACTED>'/g" \
+			-e 's/("(password|reg_id|loid_password)": *")[^"]*"/\1<REDACTED>"/g' \
+			-e 's/(password=|reg_id=|loid_password=)[^[:space:],]+/\1<REDACTED>/g'
+	fi
+}
+
+run_cmd() {
+	local title="$1"
+	shift
+	sec "$title"
+	"$@" 2>&1 | mask_stream || true
+}
+
+generate() {
+	mode_label="standard"
+	[ "$COMPACT" -eq 1 ] && mode_label="compact-olt"
+	[ "$FULL" -eq 1 ] && [ "$COMPACT" -eq 0 ] && mode_label="full"
+	secret_label="masked"
+	[ "$UNMASKED" -eq 1 ] && secret_label="unmasked"
+
+	printf '# Airoha xPON Diagnostic Report\n'
+	printf 'Generated: %s\n' "$(date -Iseconds 2>/dev/null || date)"
+	printf 'Mode: %s | Secrets: %s\n' "$mode_label" "$secret_label"
+
+	sec "System & Board"
+	uname -a 2>&1 || true
+	[ -r /etc/openwrt_release ] && cat /etc/openwrt_release
+	[ -r /tmp/sysinfo/board_name ] && printf 'board_name=%s\n' "$(cat /tmp/sysinfo/board_name)"
+	[ -r /tmp/sysinfo/model ] && printf 'model=%s\n' "$(cat /tmp/sysinfo/model)"
+	uptime 2>&1 || true
+
+	if command -v xponctl >/dev/null 2>&1; then
+		run_cmd "xponctl status" xponctl status
+		run_cmd "xponctl hw" xponctl hw
+		run_cmd "xponctl telemetry" xponctl telemetry
+		run_cmd "xponctl ploam" xponctl ploam
+		run_cmd "xponctl omci" xponctl omci
+		run_cmd "xponctl tconts" xponctl tconts
+		run_cmd "xponctl gems" xponctl gems
+		run_cmd "xponctl rules" xponctl rules
+		run_cmd "xponctl config" xponctl config
+		if [ "$COMPACT" -eq 0 ]; then
+			run_cmd "xponctl services" xponctl services
+			run_cmd "xponctl unis" xponctl unis
+		fi
+		if [ "$FULL" -eq 1 ]; then
+			run_cmd "xponctl mib list" xponctl mib list
+		fi
+	else
+		sec "xponctl"
+		echo "xponctl not found"
+	fi
+
+	sec "xpon-diag Kernel Tracer"
+	if [ -d /sys/module/xpon_diag/parameters ]; then
+		xpon-diag status 2>&1 || true
+		if [ -r /sys/kernel/debug/xpon-diag/snapshot ]; then
+			printf '\n--- snapshot ---\n'
+			mask_stream < /sys/kernel/debug/xpon-diag/snapshot 2>&1 || true
+		fi
+		if [ -r /sys/kernel/debug/xpon-diag/trace ]; then
+			printf '\n--- trace ---\n'
+			mask_stream < /sys/kernel/debug/xpon-diag/trace 2>&1 || true
+		fi
+	else
+		echo "xpon-diag module is not loaded (run: xpon-diag start)"
+	fi
+
+	sec "/etc/config/xpon"
+	if [ -r /etc/config/xpon ]; then
+		mask_stream < /etc/config/xpon
+	else
+		echo "not present"
+	fi
+
+	if [ "$COMPACT" -eq 0 ]; then
+		run_cmd "ip -s link show" ip -s link show
+		if command -v ifstatus >/dev/null 2>&1; then
+			run_cmd "ifstatus wan" ifstatus wan
+		fi
+	fi
+
+	sec "Kernel Log (xPON / GPON / OMCI / BoB / ETH)"
+	if [ "$FULL" -eq 1 ]; then
+		dmesg 2>&1 | mask_stream || true
+	else
+		dmesg 2>&1 | grep -iE 'xpon|gpon|ploam|omci|bob|ux3320|airoha|eth1|sfp|onu|gem|tcont' | tail -n 250 | mask_stream || true
+	fi
+}
+
+if [ "$OUT" = "-" ]; then
+	generate
+else
+	generate > "$OUT"
+	printf '%s\n' "$OUT"
+fi
