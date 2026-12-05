@@ -22,3 +22,23 @@ endef
 $(eval $(call KernelPackage,pwm-airoha))
 
 
+define KernelPackage/xpon-diag
+  SUBMENU:=$(OTHER_MENU)
+  TITLE:=xPON Passive PLOAM/OMCI Diagnostic Tracer
+  DEPENDS:=@TARGET_airoha
+  KCONFIG:= \
+	CONFIG_XPON_DIAG=m
+  FILES:= \
+	$(LINUX_DIR)/net/xpon/xpon-diag.ko
+endef
+
+define KernelPackage/xpon-diag/description
+ Loadable passive diagnostic tracer for the Linux xPON subsystem.
+ Hooks PLOAM RX/TX, O-state transitions, OMCI RX/TX (with full hex
+ PDU dumps and faked-response flags), T-CONT and GEM port events via
+ RCU into a lockless debugfs ring buffer (/sys/kernel/debug/xpon-diag)
+ with zero overhead when unloaded and no UART timing stalls.
+endef
+
+$(eval $(call KernelPackage,xpon-diag))
+
