@@ -1,5 +1,3 @@
-TRX_ENDIAN := le
-
 define Device/quantum_c6500xk-v1
   $(Device/FitVmlinux)
   DEVICE_VENDOR := Quantum
