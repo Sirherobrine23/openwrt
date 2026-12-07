@@ -15,6 +15,7 @@ Usage: xpon-diag <command> [options]
 Commands:
   status                    Show module state, parameters, and counters
   start [opts]              Load xpon-diag.ko and apply options:
+                              --monitor      Create xponmon-rx / xponmon-tx capture links
                               --dmesg        Also mirror events to dmesg
                               --unmasked     Do not redact serial/password
                               --no-dump      Omit raw hex PDU dumps
@@ -51,11 +52,16 @@ cmd_status() {
 	fi
 	echo "state=loaded"
 	echo "available=1"
-	for p in ploam_log omci_log omci_dump dmesg_log mask; do
+	for p in ploam_log omci_log omci_dump dmesg_log mask monitor; do
 		if [ -r "$MOD_SYS/$p" ]; then
 			printf "%s=%s\n" "$p" "$(cat "$MOD_SYS/$p")"
 		fi
 	done
+	local ifaces="" iface
+	for iface in xponmon-rx xponmon-tx; do
+		[ -d "/sys/class/net/$iface" ] && ifaces="${ifaces:+$ifaces,}$iface"
+	done
+	[ -n "$ifaces" ] && printf "monitor_ifaces=%s\n" "$ifaces"
 	ensure_debugfs
 	if [ -r "$DBG_DIR/stats" ]; then
 		cat "$DBG_DIR/stats"
@@ -63,10 +69,11 @@ cmd_status() {
 }
 
 cmd_start() {
-	local dmesg=0 mask=1 dump=1 ploam=500 omci=2000
+	local dmesg=0 mask=1 dump=1 ploam=500 omci=2000 monitor=0 ko iface
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
+			--monitor) monitor=1 ;;
 			--dmesg) dmesg=1 ;;
 			--unmasked) mask=0 ;;
 			--no-dump) dump=0 ;;
@@ -80,18 +87,40 @@ cmd_start() {
 
 	ensure_debugfs
 	if ! is_loaded; then
-		modprobe "$MOD" \
-			"ploam_log=$ploam" \
-			"omci_log=$omci" \
-			"omci_dump=$dump" \
-			"dmesg_log=$dmesg" \
-			"mask=$mask"
+		ko="/lib/modules/$(uname -r)/xpon-diag.ko"
+		if [ -r "$ko" ]; then
+			insmod "$ko" \
+				"ploam_log=$ploam" \
+				"omci_log=$omci" \
+				"omci_dump=$dump" \
+				"dmesg_log=$dmesg" \
+				"mask=$mask" \
+				"monitor=$monitor"
+		else
+			modprobe "$MOD" \
+				"ploam_log=$ploam" \
+				"omci_log=$omci" \
+				"omci_dump=$dump" \
+				"dmesg_log=$dmesg" \
+				"mask=$mask" \
+				"monitor=$monitor"
+			printf '%s\n' "$ploam" > "$MOD_SYS/ploam_log"
+			printf '%s\n' "$omci"  > "$MOD_SYS/omci_log"
+			printf '%s\n' "$dump"  > "$MOD_SYS/omci_dump"
+			printf '%s\n' "$dmesg" > "$MOD_SYS/dmesg_log"
+			printf '%s\n' "$mask"  > "$MOD_SYS/mask"
+		fi
 	else
 		printf '%s\n' "$ploam" > "$MOD_SYS/ploam_log"
 		printf '%s\n' "$omci"  > "$MOD_SYS/omci_log"
 		printf '%s\n' "$dump"  > "$MOD_SYS/omci_dump"
 		printf '%s\n' "$dmesg" > "$MOD_SYS/dmesg_log"
 		printf '%s\n' "$mask"  > "$MOD_SYS/mask"
+	fi
+	if [ "$monitor" -eq 1 ]; then
+		for iface in xponmon-rx xponmon-tx; do
+			[ -d "/sys/class/net/$iface" ] && ip link set "$iface" up 2>/dev/null || true
+		done
 	fi
 	cmd_status
 }
@@ -127,7 +156,7 @@ case "$cmd" in
 	status) cmd_status ;;
 	start)  cmd_start "$@" ;;
 	stop)   cmd_stop ;;
-	clear)
+	clear|reset)
 		ensure_debugfs
 		[ -w "$DBG_DIR/trace" ] || { echo "xpon-diag not loaded" >&2; exit 1; }
 		printf 'clear\n' > "$DBG_DIR/trace"

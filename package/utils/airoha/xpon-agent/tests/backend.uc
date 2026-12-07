@@ -142,4 +142,25 @@ let dry = api.sync_services.call(request({ dry_run: true, sync_tr069: 1, sync_ip
 check(dry.dry_run == true && length(dry.actions) == 3,
 	'sync_services dry-run plans TR-069, IPTV, and IP Host actions safely');
 
+let dstats = diag_parse_kv('ploam_rx=34 ploam_tx=15 omci_rx=16 omci_tx=16 omci_err=1 omci_fake=2 tcont=9 gem=18 trace_bytes=12111\n');
+check(dstats.ploam_rx == 34 && dstats.ploam_tx == 15 && dstats.omci_fake == 2 &&
+      dstats.tcont == 9 && dstats.gem == 18 && dstats.trace_bytes == 12111,
+	'diag_parse_kv parses single-line space-separated kernel stats');
+
+let dkv = diag_parse_kv('state=loaded\nmonitor=Y\nmonitor_ifaces=xponmon-rx,xponmon-tx\n');
+check(dkv.state == 'loaded' && dkv.monitor == 'Y' && dkv.monitor_ifaces == 'xponmon-rx,xponmon-tx',
+	'diag_parse_kv parses newline-separated status output');
+
+let cmon = build_diag_cli_spec('xpon-diag start --monitor --dmesg --ploam 100');
+check(!cmon.error && length(cmon.argv) == 6 &&
+      cmon.argv[1] == 'start' && cmon.argv[2] == '--monitor' &&
+      cmon.argv[3] == '--dmesg' && cmon.argv[4] == '--ploam' && cmon.argv[5] == '100',
+	'build_diag_cli_spec accepts xpon-diag start --monitor options');
+
+let cclr = build_diag_cli_spec('xpon-diag clear');
+let crst = build_diag_cli_spec('xpon-diag reset');
+let cbogus = build_diag_cli_spec('xpon-diag start --bogus');
+check(!cclr.error && cclr.argv[1] == 'clear' && !crst.error && crst.argv[1] == 'reset' && !!cbogus.error,
+	'build_diag_cli_spec accepts clear/reset and rejects invalid start flags');
+
 print('Backend tests passed\n');

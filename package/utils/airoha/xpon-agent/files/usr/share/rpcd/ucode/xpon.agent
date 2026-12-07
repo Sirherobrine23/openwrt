@@ -1892,6 +1892,8 @@ function scan_veip_from_mib(mib_objects, omci_status) {
 const DIAG_MOD_SYS = '/sys/module/xpon_diag/parameters';
 const DIAG_DBG_DIR = '/sys/kernel/debug/xpon-diag';
 const DIAG_PARAMS = [ 'ploam_log', 'omci_log', 'omci_dump', 'dmesg_log', 'mask' ];
+const DIAG_RO_PARAMS = [ 'monitor' ];
+const DIAG_MON_IFACES = [ 'xponmon-rx', 'xponmon-tx' ];
 
 function read_trimmed(path) {
 	let v = fs.readfile(path);
@@ -1902,8 +1904,10 @@ function diag_parse_kv(text) {
 	let out = {};
 	if (!text)
 		return out;
-	for (let line in split(text, '\n')) {
-		let m = match(line, /^([a-zA-Z0-9_]+)=(.*)$/);
+	for (let tok in split(text, /[ \t\r\n]+/)) {
+		if (!length(tok))
+			continue;
+		let m = match(tok, /^([a-zA-Z0-9_]+)=(.*)$/);
 		if (m) {
 			let n = int(m[2]);
 			out[m[1]] = (match(m[2], /^[0-9]+$/) && n != null) ? n : m[2];
@@ -1921,26 +1925,57 @@ function diag_ensure_debugfs() {
 		system([ '/bin/mount', '-t', 'debugfs', 'none', '/sys/kernel/debug' ]);
 }
 
+function diag_parse_param_val(v) {
+	if (v == 'Y' || v == '1')
+		return 1;
+	if (v == 'N' || v == '0')
+		return 0;
+	return int(v) ?? 0;
+}
+
+function diag_monitor_ifaces() {
+	let ifaces = [];
+	for (let name in DIAG_MON_IFACES) {
+		if (fs.stat(`/sys/class/net/${name}`) == null)
+			continue;
+		let flags = int(read_trimmed(`/sys/class/net/${name}/flags`) || '0') || 0;
+		push(ifaces, {
+			name,
+			operstate: read_trimmed(`/sys/class/net/${name}/operstate`) || 'unknown',
+			up: (flags & 1) != 0
+		});
+	}
+	return ifaces;
+}
+
 function diag_get_status() {
 	let loaded = diag_is_loaded();
 	let params = {};
 	let stats = {};
+	let monitor_ifaces = [];
 
 	if (loaded) {
 		diag_ensure_debugfs();
 		for (let p in DIAG_PARAMS) {
 			let v = read_trimmed(`${DIAG_MOD_SYS}/${p}`);
 			if (v != null)
-				params[p] = (v == 'Y' || v == '1') ? 1 : ((v == 'N' || v == '0') ? 0 : (int(v) ?? 0));
+				params[p] = diag_parse_param_val(v);
+		}
+		for (let p in DIAG_RO_PARAMS) {
+			let v = read_trimmed(`${DIAG_MOD_SYS}/${p}`);
+			if (v != null)
+				params[p] = diag_parse_param_val(v);
 		}
 		stats = diag_parse_kv(fs.readfile(`${DIAG_DBG_DIR}/stats`));
+		monitor_ifaces = diag_monitor_ifaces();
 	}
 
 	return {
 		loaded,
 		available: loaded || (system([ '/sbin/modinfo', 'xpon-diag' ]) == 0),
 		params,
-		stats
+		stats,
+		monitor_ifaces
 	};
 }
 
@@ -1951,6 +1986,41 @@ function diag_write_param(name, val) {
 	if (n == null || n < 0 || n > 1000000)
 		return false;
 	return fs.writefile(`${DIAG_MOD_SYS}/${name}`, `${n}\n`) != null;
+}
+
+function diag_load_module(args) {
+	let kv = [];
+	for (let p in DIAG_PARAMS) {
+		let v = args[p];
+		if (v != null && v >= 0 && v <= 1000000)
+			push(kv, `${p}=${int(v)}`);
+	}
+	let mon = args.monitor;
+	if (mon == 0 || mon == 1)
+		push(kv, `monitor=${int(mon)}`);
+
+	let kver = read_trimmed('/proc/sys/kernel/osrelease');
+	let ko = kver ? `/lib/modules/${kver}/xpon-diag.ko` : null;
+	if (ko && fs.stat(ko) != null) {
+		if (system([ '/sbin/insmod', ko, ...kv ]) != 0)
+			return false;
+	} else {
+		if (system([ '/sbin/modprobe', 'xpon-diag', ...kv ]) != 0)
+			return false;
+		for (let p in DIAG_PARAMS) {
+			let v = args[p];
+			if (v != null && v >= 0)
+				diag_write_param(p, v);
+		}
+	}
+
+	if (mon == 1) {
+		for (let iface in DIAG_MON_IFACES) {
+			if (fs.stat(`/sys/class/net/${iface}`) != null)
+				system([ '/sbin/ip', 'link', 'set', iface, 'up' ]);
+		}
+	}
+	return true;
 }
 
 function run_capture_argv(argv) {
@@ -2279,8 +2349,8 @@ function build_diag_cli_spec(raw_cmd) {
 			return { argv: [ '/usr/sbin/xpon-diag', 'status' ] };
 		let sub = rest[0];
 		if (sub != 'start' && sub != 'stop' && sub != 'status' &&
-		    sub != 'trace' && sub != 'snapshot' && sub != 'summary' &&
-		    sub != 'stats' && sub != 'reset' && sub != 'help' &&
+		    sub != 'trace' && sub != 'snapshot' && sub != 'stats' &&
+		    sub != 'clear' && sub != 'reset' && sub != 'help' &&
 		    sub != '--help' && sub != '-h')
 			return { error: `unknown xpon-diag subcommand: ${sub}` };
 		let argv = [ '/usr/sbin/xpon-diag', sub ];
@@ -2288,7 +2358,7 @@ function build_diag_cli_spec(raw_cmd) {
 			let j = 1;
 			while (j < length(rest)) {
 				let opt = rest[j];
-				if (opt == '--dmesg' || opt == '--unmasked' || opt == '--no-dump') {
+				if (opt == '--monitor' || opt == '--dmesg' || opt == '--unmasked' || opt == '--no-dump') {
 					push(argv, opt);
 				} else if ((opt == '--ploam' || opt == '--omci') && j + 1 < length(rest) && match(rest[j + 1], /^[0-9]+$/)) {
 					push(argv, opt, rest[j + 1]);
@@ -2953,22 +3023,15 @@ methods = {
 			omci_log: -1,
 			omci_dump: -1,
 			dmesg_log: -1,
-			mask: -1
+			mask: -1,
+			monitor: -1
 		},
 		call: function(request) {
 			let act = request.args.action || '';
 			if (act == 'load') {
 				diag_ensure_debugfs();
-				if (!diag_is_loaded()) {
-					let argv = [ '/sbin/modprobe', 'xpon-diag' ];
-					for (let p in DIAG_PARAMS) {
-						let v = request.args[p];
-						if (v != null && v >= 0 && v <= 1000000)
-							push(argv, `${p}=${int(v)}`);
-					}
-					if (system(argv) != 0)
-						return reply_error(request, { error: 'modprobe xpon-diag failed' });
-				}
+				if (!diag_is_loaded() && !diag_load_module(request.args))
+					return reply_error(request, { error: 'load xpon-diag failed' });
 			} else if (act == 'unload') {
 				if (diag_is_loaded()) {
 					if (system([ '/sbin/rmmod', 'xpon_diag' ]) != 0 &&
@@ -3039,7 +3102,7 @@ methods = {
 					output: join('\n', [
 						'Allowed read-only & diagnostic commands:',
 						'  xpon-report [--full | --compact] [--unmasked]',
-						'  xpon-diag   [start [--dmesg] [--unmasked] [--no-dump] [--ploam N] [--omci N] | stop | status | trace | snapshot | summary | stats | reset]',
+						'  xpon-diag   [start [--monitor] [--dmesg] [--unmasked] [--no-dump] [--ploam N] [--omci N] | stop | status | trace | snapshot | stats | clear]',
 						'  xponctl     [--json] <overview | status | hw | telemetry | history | crypto | ploam | tconts | gems | rules | unis | endpoints | links>',
 						'  xponctl     config list | config get <key> | omci status | omci services | omci mib list | omci mib show <cls> <ent> | epon status|links',
 						'  dmesg       [--xpon]',
