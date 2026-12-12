@@ -126,8 +126,6 @@
 };
 
 &eth {
-	memory-region = <&qdma1_buf>;
-	memory-region-names = "qdma1-buf";
 	status = "okay";
 };
 
