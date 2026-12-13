@@ -16,6 +16,6 @@ define Device/zyxel_vmg8623-t50b
   DEVICE_ALT1_VENDOR := Zyxel
   DEVICE_ALT1_MODEL := EMG3525-T50B
   DEVICE_PACKAGES += hostapd-mbedtls wpa-supplicant-mbedtls \
-                     kmod-mt7615e kmod-mt7615-firmware
+                     kmod-mt7615e kmod-mt7615-firmware airoha-xdsl-app
 endef
 TARGET_DEVICES += zyxel_vmg8623-t50b

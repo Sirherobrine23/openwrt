@@ -1,0 +1,10 @@
+{
+	"luci-mod-status-dsl": {
+		"description": "Grant access to Airoha xDSL ubus metrics",
+		"read": {
+			"ubus": {
+				"dsl": [ "metrics" ]
+			}
+		}
+	}
+}
