@@ -188,6 +188,7 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 			mediatek,eeprom-name = "mediatek/mt7915_eeprom_2g.bin";
+			ieee80211-freq-limit = <2400000 2500000>;
 			airoha,npu = <&npu>;
 			airoha,eth = <&eth>;
 
@@ -204,6 +205,7 @@
 	pcie@1,0 {
 		mt7916@0,0 {
 			mediatek,eeprom-name = "mediatek/mt7915_eeprom_5g.bin";
+			ieee80211-freq-limit = <5000000 6000000>;
 			airoha,npu = <&npu>;
 			airoha,eth = <&eth>;
 
