@@ -243,6 +243,10 @@
 	phy-mode = "2500base-x";
 	phy-handle = <&lan4_rtl8221b>;
 
+	/* base MAC + 4, inside the block given by the U-Boot nummacaddrs */
+	nvmem-cells = <&ubootenv_ethaddr 4>;
+	nvmem-cell-names = "mac-address";
+
 	openwrt,netdev-name = "lan4";
 };
 
