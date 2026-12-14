@@ -48,7 +48,8 @@ define Device/genexis_e650
   DEVICE_MODEL := Aura E650
   DEVICE_PACKAGES += kmod-usb-ohci kmod-usb2 \
                      hostapd-mbedtls wpa-supplicant-mbedtls \
-                     kmod-mt7915e kmod-mt7916-firmware \
+                     kmod-mt7915e kmod-mt7915-firmware \
+                     airoha-en7523-kite-npu-firmware \
                      kmod-mdio-gpio kmod-phy-realtek mdio-tools
 endef
 TARGET_DEVICES += genexis_e650

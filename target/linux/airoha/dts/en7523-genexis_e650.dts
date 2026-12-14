@@ -188,6 +188,7 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 			mediatek,eeprom-name = "mediatek/mt7915_eeprom_2g.bin";
+			airoha,npu = <&npu>;
 			airoha,eth = <&eth>;
 
 			band@0 {
@@ -203,6 +204,8 @@
 	pcie@1,0 {
 		mt7916@0,0 {
 			mediatek,eeprom-name = "mediatek/mt7915_eeprom_5g.bin";
+			airoha,npu = <&npu>;
+			airoha,eth = <&eth>;
 
 			band@0 {
 				nvmem-cells = <&ubootenv_ethaddr 3>;
@@ -216,6 +219,15 @@
  * (GDM3 USB port). */
 &usb_pcs {
 	status = "okay";
+};
+
+/* mt76 offloads Wi-Fi RX through the NPU; it needs the Wi-Fi (KITE) firmware. */
+&npu {
+	status = "okay";
+
+	firmware-names = "rv32", "data";
+	firmware-name = "airoha/en7523_kite_npu_rv32.bin",
+			"airoha/en7523_kite_npu_data.bin";
 };
 
 /* The WAN RTL8221B is wired to the PON serdes: gdm2 uses pon_pcs. */
