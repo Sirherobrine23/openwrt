@@ -218,6 +218,11 @@
 	status = "okay";
 };
 
+/* The WAN RTL8221B is wired to the PON serdes: gdm2 uses pon_pcs. */
+&pon_pcs {
+	status = "okay";
+};
+
 /* WAN: Realtek RTL8221B-VB-CG 2.5G PHY (MDIO addr 7 on the bitbang bus),
  * attached to GDM2. */
 &gdm2 {
