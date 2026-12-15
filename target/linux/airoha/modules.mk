@@ -35,9 +35,10 @@ endef
 define KernelPackage/xpon-diag/description
  Loadable passive diagnostic tracer for the Linux xPON subsystem.
  Hooks PLOAM RX/TX, O-state transitions, OMCI RX/TX (with full hex
- PDU dumps and faked-response flags), T-CONT and GEM port events via
- RCU into a lockless debugfs ring buffer (/sys/kernel/debug/xpon-diag)
- with zero overhead when unloaded and no UART timing stalls.
+ PDU dumps and faked-response flags), EPON OAM, link/LOS transitions,
+ T-CONT and GEM port events via RCU into a spinlock-protected debugfs
+ ring buffer (/sys/kernel/debug/xpon-diag) and optional xponmon0 capture
+ netdev, with zero overhead when unloaded and no UART timing stalls.
 endef
 
 $(eval $(call KernelPackage,xpon-diag))
