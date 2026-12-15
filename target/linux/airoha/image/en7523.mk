@@ -112,7 +112,6 @@ TARGET_DEVICES += genexis_zephyr
 define Device/mikrotik_e50ug
   $(Device/RouterBoot)
   DEVICE_MODEL := E50UG (hEX refresh)
-  ARTIFACT/uboot-bootloader.bin += | fill-zero 0x100000
   DEVICE_PACKAGES += kmod-usb-ohci kmod-usb2 kmod-usb3
 endef
 TARGET_DEVICES += mikrotik_e50ug
@@ -120,7 +119,6 @@ TARGET_DEVICES += mikrotik_e50ug
 define Device/mikrotik_e60iugs
   $(Device/RouterBoot)
   DEVICE_MODEL := E60iUGS (hEX S 2025)
-  ARTIFACT/uboot-bootloader.bin += | fill-zero 0x100000
   DEVICE_PACKAGES += kmod-usb-ohci kmod-usb2 kmod-usb3 kmod-sfp kmod-pse-gpio
 endef
 TARGET_DEVICES += mikrotik_e60iugs
@@ -128,7 +126,6 @@ TARGET_DEVICES += mikrotik_e60iugs
 define Device/mikrotik_e62iugs-2axd5axt
   $(Device/RouterBoot)
   DEVICE_MODEL := E62iUGS-2axD5axT (hAP ax S)
-  ARTIFACT/uboot-bootloader.bin += | fill-zero 0x100000
   DEVICE_PACKAGES += kmod-usb-ohci kmod-usb2 kmod-usb3 kmod-sfp kmod-pse-gpio \
                      kmod-crypto-hw-eip93 kmod-mt7915e kmod-mt7916-firmware
 endef

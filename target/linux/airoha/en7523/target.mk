@@ -3,7 +3,7 @@ SUBTARGET:=en7523
 BOARDNAME:=EN7523 / EN7529 / EN7562
 CPU_TYPE:=cortex-a7
 KERNELNAME:=Image dtbs vmlinuz
-FEATURES+=source-only
+FEATURES+=source-only pwm minor
 
 DEFAULT_PACKAGES += \
 	airoha-en7523-npu-firmware

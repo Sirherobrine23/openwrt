@@ -1,73 +1,79 @@
 REQUIRE_IMAGE_METADATA=1
-RAMFS_COPY_BIN='fitblk fit_check_sign yafut'
+RAMFS_COPY_BIN='fitblk fit_check_sign'
 
-ROUTERBOOT_KERNEL_MAX_SIZE=$((7 * 1024 * 1024))
-ROUTERBOOT_KERNEL_MTD_SIZE=$((8 * 1024 * 1024))
+ROUTERBOOT_LOADER_MTD_SIZE=$((512 * 1024))
 
-routerboot_kernel_from_sysupgrade() {
+platform_check_image_mikrotik_nand() {
 	local image="$1"
-	local output="$2"
-	local board_dir
+	local fit_tmp="/tmp/mikrotik-fit-check.itb"
+	local ret
 
-	board_dir="$(tar tf "$image" | grep -m 1 '^sysupgrade-.*/$')"
-	board_dir="${board_dir%/}"
-
-	[ -n "$board_dir" ] || {
-		echo "Cannot find sysupgrade directory"
+	dd if="$image" bs=512k skip=1 of="$fit_tmp" 2>/dev/null || {
+		rm -f "$fit_tmp"
 		return 1
 	}
 
-	tar xOf "$image" "${board_dir}/kernel" > "$output" || {
-		echo "Cannot extract RouterBOOT kernel from sysupgrade image"
-		rm -f "$output"
-		return 1
-	}
+	fit_check_image "$fit_tmp"
+	ret=$?
+	rm -f "$fit_tmp"
+	return $ret
 }
 
-platform_do_upgrade_mikrotik_nand() {
+platform_install_mikrotik_loader() {
 	local image="$1"
 	local fw_mtd fw_mtd_name fw_mtd_size
-	local kernel="/tmp/routerboot-kernel.elf"
+	local loader_tmp="/tmp/mikrotik-loader.yaffs"
 
-	CI_KERNPART=none
-	CI_UBIPART=ubi
-	CI_ROOTPART=rootfs
-
-	fw_mtd="$(find_mtd_part kernel)"
+	fw_mtd="$(find_mtd_part loader)"
 	fw_mtd="${fw_mtd/block/}"
 
 	[ -n "$fw_mtd" ] || {
-		echo "Cannot find kernel MTD partition"
+		echo "Cannot find loader MTD partition"
 		return 1
 	}
 
 	fw_mtd_name="${fw_mtd##*/}"
 	fw_mtd_size="$(cat "/sys/class/mtd/${fw_mtd_name}/size" 2>/dev/null)"
 
-	[ "$fw_mtd_size" = "$ROUTERBOOT_KERNEL_MTD_SIZE" ] || {
-		echo "Refusing to erase unexpected kernel partition"
+	[ "$fw_mtd_size" = "$ROUTERBOOT_LOADER_MTD_SIZE" ] || {
+		echo "Refusing to erase unexpected loader partition"
 		echo "Device: $fw_mtd, size: ${fw_mtd_size:-unknown}"
-		echo "Expected exactly $ROUTERBOOT_KERNEL_MTD_SIZE bytes"
+		echo "Expected exactly $ROUTERBOOT_LOADER_MTD_SIZE bytes"
 		return 1
 	}
 
-	routerboot_kernel_from_sysupgrade "$image" "$kernel" || return 1
-	mtd erase kernel || return 1
-	yafut \
-		-d "$fw_mtd" \
-		-T -E -P -S -L \
-		-C 2048 \
-		-B 128k \
-		-w \
-		-i "$kernel" \
-		-o kernel \
-		-m 0755 || return 1
+	# The 15 KiB loader ELF fits in the first 128 KiB eraseblock of the
+	# 512 KiB YAFFS2 header (remaining 384 KiB are 0xff), so writing only
+	# 128 KiB leaves room for up to 3 bad blocks in the loader partition.
+	dd if="$image" bs=128k count=1 of="$loader_tmp" 2>/dev/null || {
+		rm -f "$loader_tmp"
+		return 1
+	}
 
-	sync
+	if [ "$(rootfs_type)" = "tmpfs" ] || \
+	   ! dd if="$fw_mtd" bs=128k count=1 2>/dev/null | cmp -s - "$loader_tmp"; then
+		mtd -e loader write "$loader_tmp" loader || {
+			rm -f "$loader_tmp"
+			return 1
+		}
+		sync
+	fi
 
-	# The kernel member has already been installed into YAFFS2.  Only create
-	# and update rootfs/rootfs_data in the separate UBI partition now.
-	nand_do_upgrade "$image"
+	rm -f "$loader_tmp"
+}
+
+platform_do_upgrade_mikrotik_nand() {
+	local image="$1"
+	local fit_tmp="/tmp/mikrotik-fit.itb"
+
+	platform_install_mikrotik_loader "$image" || return 1
+
+	dd if="$image" bs=512k skip=1 of="$fit_tmp" 2>/dev/null || {
+		rm -f "$fit_tmp"
+		return 1
+	}
+
+	fit_do_upgrade "$fit_tmp"
 }
 
 platform_do_upgrade() {
@@ -120,6 +126,12 @@ platform_check_image() {
   tplink,ex530v-v1 |\
   tplink,xx230v-v1)
     fit_check_image "$1"
+    return $?
+    ;;
+  mikrotik,e50ug |\
+  mikrotik,e60iugs |\
+  mikrotik,e62iugs-2axd5axt)
+    platform_check_image_mikrotik_nand "$1"
     return $?
     ;;
   esac

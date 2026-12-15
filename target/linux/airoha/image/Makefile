@@ -49,18 +49,19 @@ define Device/RouterBoot
   DEVICE_VENDOR := MikroTik
   BLOCKSIZE := 128k
   PAGESIZE := 2048
-  # KERNEL_SIZE := 7168k
-  KERNEL_NAME := vmlinuz
+  UBINIZE_OPTS := -E 5
+  KERNEL_IN_UBI := 1
+  KERNEL_NAME := Image
+  KERNEL := kernel-bin | gzip
   KERNEL_INITRAMFS_NAME := vmlinuz-initramfs
   KERNEL_INITRAMFS_SUFFIX := -routerboot.elf
   KERNEL_INITRAMFS := kernel-bin | append-dtb-elf | \
     routerboot-elf 0x08000000
-  KERNEL := kernel-bin | append-dtb-elf | \
-    routerboot-elf 0x08000000
   IMAGES := sysupgrade.bin
-  IMAGE/sysupgrade.bin := append-kernel | \
-    sysupgrade-tar | append-metadata
-  DEVICE_PACKAGES += yafut mtd-utils
+  IMAGE/sysupgrade.bin = append-kernel | \
+    fit gzip $$(KDIR)/image-$$(DEVICE_DTS).dtb external-static-with-rootfs | \
+    prepend-mikrotik-loader | append-metadata
+  DEVICE_PACKAGES += fitblk
 endef
 
 define Device/FipBootUboot
@@ -143,6 +144,29 @@ endef
 
 define Build/fill-zero
   dd if=/dev/zero count=$$(( $1 - $$(stat -c%s $@) ))B >> $@
+endef
+
+define Build/mikrotik-loader
+	rm -rf $@.src
+	$(MAKE) -C mikrotik-loader \
+		PKG_BUILD_DIR="$@.src" \
+		TARGET_DIR="$(dir $@)" \
+		LOADER_NAME="$(notdir $@)" \
+		compile loader.$(1)
+	mv "$@.$(1)" "$@"
+	rm -rf $@.src
+endef
+
+define Build/prepend-mikrotik-loader
+	rm -rf $@.loader.src
+	$(MAKE) -C mikrotik-loader \
+		PKG_BUILD_DIR="$@.loader.src" \
+		TARGET_DIR="$(dir $@)" \
+		LOADER_NAME="$(notdir $@).loader" \
+		compile loader.yaffs
+	cat "$@.loader.yaffs" $@ > $@.new
+	mv $@.new $@
+	rm -rf $@.loader.src "$@.loader.yaffs"
 endef
 
 define Build/routerboot-elf

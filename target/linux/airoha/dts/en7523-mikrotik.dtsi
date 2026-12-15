@@ -8,9 +8,11 @@
 
 / {
 	chosen {
+		rootdisk = <&firmware>;
+		u-boot,version = "airoha-mikrotik-loader";
 		/* Skip the first 2 MiB reserved by the firmware boot chain. */
 		linux,usable-memory-range = <0x80200000 0x1fe00000>;
-		bootargs = "console=ttyS0,115200n8 earlycon ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs rootwait";
+		bootargs = "console=ttyS0,115200n8 earlycon ubi.block=0,fit root=/dev/fit0 rootwait";
 		stdout-path = "serial0:115200n8";
 	};
 
@@ -147,13 +149,21 @@
 			#size-cells = <1>;
 
 			partition@0 {
-				label = "kernel";
-				reg = <0x00000000 0x00800000>;
+				label = "loader";
+				reg = <0x00000000 0x00080000>;
 			};
 
-			partition@800000 {
+			partition@80000 {
 				label = "ubi";
-				reg = <0x00800000 0x00000000>;
+				compatible = "linux,ubi";
+				reg = <0x00080000 0x00000000>;
+
+				volumes {
+					firmware: ubi-volume-firmware {
+						volname = "fit";
+						compatible = "denx,uimage";
+					};
+				};
 			};
 		};
 	};
