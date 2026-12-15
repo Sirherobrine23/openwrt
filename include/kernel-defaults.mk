@@ -193,6 +193,10 @@ endef
 
 define Kernel/CompileImage/Default
 	rm -f $(TARGET_DIR)/init
+	if [ -f $(LINUX_DIR)/.config.set ] && grep -q '^CONFIG_INITRAMFS_SOURCE="[^"]' $(LINUX_DIR)/.config; then \
+		cp $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config; \
+		rm -f $(LINUX_DIR)/usr/initramfs_data.cpio* $(LINUX_DIR)/usr/initramfs_data.o $(LINUX_DIR)/usr/built-in.a; \
+	fi
 	+$(call Kernel/Make,image,$(KERNEL_MAKEOPTS_IMAGE) $(if $(KERNELNAME),$(KERNELNAME),all))
 	$(call Kernel/CopyImage)
 endef
