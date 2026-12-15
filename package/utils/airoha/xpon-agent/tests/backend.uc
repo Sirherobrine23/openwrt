@@ -16,12 +16,13 @@ check(api.profile_list == null && api.profile_apply == null,
 	'hardcoded ISP profiles are removed from xpon.agent');
 check(length(pon.writes) == 0, 'unchanged UCI setup is idempotent at startup');
 
-config.main.serial = 'TPLG87654321';
-config.main.fake_omci = '1'; /* legacy option alias */
-config.main.omci_fake = '';
+config.pon_devices.xpon0.serial = 'TPLG87654321';
+config.pon_devices.xpon0.xgs_registration_id = 'REG123456';
+config.pon_devices.xpon0.fake_omci = '1'; /* legacy option alias */
+config.pon_devices.xpon0.omci_fake = '';
 api.apply.call(request());
-check(pon.config['2'] == 'TPLG87654321' && pon.config['21'] == 1,
-	'apply updates serial and honors legacy fake_omci alias');
+check(pon.config['2'] == 'TPLG87654321' && pon.config['5'] == 'REG123456' && pon.config['21'] == 1,
+	'apply updates serial, xgs_registration_id and honors legacy fake_omci alias');
 
 let before = length(pon.writes);
 api.apply.call(request());
@@ -44,13 +45,13 @@ check(rereg.success == true && length(pon.mode_writes) == 1 && pon.mode_writes[0
 	're_register restarts current PON mode cleanly');
 
 /* EPON mode switch & local links */
-config.main.mode = 'epon';
-config.links = [ { '.name': 'one', id: '1', enabled: '1' } ];
+config.pon_devices.xpon0.mode = 'epon';
+config.epon_links = [ { '.name': 'cfg01', device: 'xpon0', id: '1', enabled: '1' } ];
 api.apply.call(request());
 check(pon.dev.tech == 2 && length(pon.link_writes) == 1 && pon.links[0].enabled == true,
 	'EPON mode switch and local link apply succeed');
 
-config.links = [ { id: '1', enabled: '0' }, { id: '1', enabled: '1' } ];
+config.epon_links = [ { device: 'xpon0', id: '1', enabled: '0' }, { device: 'xpon0', id: '1', enabled: '1' } ];
 api.apply.call(request());
 check(length(pon.link_writes) == 1, 'duplicate EPON link IDs are rejected');
 
@@ -112,14 +113,14 @@ check(vscan.detected == true && vscan.slot == 4 && vscan.slot_hex == '0x04' &&
 	'veip_scan prefers datapath VEIP references over seeded ME 329');
 
 let vapply = api.veip_scan.call(request({ apply: true }));
-check(vapply.applied == true && pon.config['22'] == 4 && config.main.veip_slot == '0x04',
+check(vapply.applied == true && pon.config['22'] == 4 && config.pon_devices.xpon0.veip_slot == '0x04',
 	'veip_scan apply updates kernel key 22 and persists UCI veip_slot');
 
-config.main.veip_slot = '0x010a';
+config.pon_devices.xpon0.veip_slot = '0x010a';
 api.apply.call(request());
 check(pon.config['22'] == 0x0a, 'veip_slot accepts Cardholder slot ID (0x010a)');
 
-config.main.veip_slot = 'auto';
+config.pon_devices.xpon0.veip_slot = 'auto';
 api.apply.call(request());
 check(pon.config['22'] == 0xff, 'veip_slot maps auto to 0xff');
 

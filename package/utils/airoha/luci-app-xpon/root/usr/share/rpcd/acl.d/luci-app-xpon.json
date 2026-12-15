@@ -1,61 +1,57 @@
 {
-	"luci-app-xpon": {
-		"description": "Grant access to xPON status, configuration, OMCI and EPON management",
-		"read": {
-			"ubus": {
-				"xpon.agent": [
-					"family",
-					"devices",
-					"overview",
-					"status",
-					"hw_status",
-					"telemetry",
-					"telemetry_history",
-					"crypto",
-					"ploam",
-					"tconts",
-					"gems",
-					"links",
-					"report_get",
-					"unis",
-					"endpoints",
-					"rules",
-					"config_list",
-					"config_get",
-					"omci_status",
-					"omci_services",
-					"omci_mib_list",
-					"omci_mib_get",
-					"veip_scan",
-					"oam_status"
-				]
-			},
-			"uci": [
-				"xpon"
-			]
-		},
-		"write": {
-			"ubus": {
-				"xpon.agent": [
-					"mode_set",
-					"re_register",
-					"link_set",
-					"report_set",
-					"uni_set",
-					"config_set",
-					"omci_mib_set",
-					"omci_mib_delete",
-					"omci_mib_reset",
-					"veip_scan",
-					"omci_raw_tx",
-					"oam_raw_tx",
-					"sync_services",
-					"apply"
-				]
-			},
-			"uci": [
-				"xpon"
-			]
-		}
-	}
+  "luci-app-xpon": {
+    "description": "Grant access to xPON status, configuration, OMCI and EPON management",
+    "read": {
+      "ubus": {
+        "xpon.agent": [
+          "family",
+          "devices",
+          "overview",
+          "status",
+          "hw_status",
+          "telemetry",
+          "telemetry_history",
+          "crypto",
+          "ploam",
+          "tconts",
+          "gems",
+          "links",
+          "report_get",
+          "unis",
+          "endpoints",
+          "rules",
+          "config_list",
+          "config_get",
+          "omci_status",
+          "omci_services",
+          "omci_mib_list",
+          "omci_mib_get",
+          "veip_scan",
+          "oam_status"
+        ]
+      },
+      "uci": ["xpon"]
+    },
+    "write": {
+      "ubus": {
+        "xpon.agent": [
+          "mode_set",
+          "re_register",
+          "link_set",
+          "report_set",
+          "uni_set",
+          "config_set",
+          "omci_mib_set",
+          "omci_mib_delete",
+          "omci_mib_reset",
+          "veip_scan",
+          "omci_raw_tx",
+          "oam_raw_tx",
+          "sync_services",
+          "apply"
+        ]
+      },
+      "uci": ["xpon"]
+    }
+  }
 }

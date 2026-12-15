@@ -5,26 +5,13 @@
 'require ui';
 'require xpon.rpc as xpon';
 
-var POLL_INTERVAL = 1;
+var POLL_INTERVAL = 2;
 var chartVisible = { rx: true, tx: true, temp: true };
-var lastData = null;
 
 /* Class B+ optical thresholds (dBm) */
 var OPTICAL_LIMITS = {
-	rx: {
-		min: -35, max: -5,
-		alarmLow: -30.0, warnLow: -28.0,
-		warnHigh: -8.0, alarmHigh: -7.0,
-		classMin: -27, classMax: -8,
-		ticks: [ -35, -30, -25, -20, -15, -10, -5 ]
-	},
-	tx: {
-		min: -2, max: 8,
-		alarmLow: 0.0, warnLow: 0.5,
-		warnHigh: 5.0, alarmHigh: 6.0,
-		classMin: 0.5, classMax: 5.0,
-		ticks: [ -2, 0, 2, 4, 6, 8 ]
-	}
+	rx: { min: -35, max: -5, alarmLow: -30.0, warnLow: -28.0, warnHigh: -8.0, alarmHigh: -7.0 },
+	tx: { min: -2, max: 8, alarmLow: 0.0, warnLow: 0.5, warnHigh: 5.0, alarmHigh: 6.0 }
 };
 
 function txt(v, fb) {
@@ -54,90 +41,20 @@ function hex(v, w) {
 }
 
 function wavelengths(tech) {
-	/* XGS-PON (4) / XG-PON (3) / NG-PON2 (6) use 1577nm DS / 1270nm US */
 	if (tech === 3 || tech === 4 || tech === 6 || tech === 7 || tech === 8)
-		return { rx: '1577nm (RX)', tx: '1270nm (TX)' };
-	return { rx: '1490nm (RX)', tx: '1310nm (TX)' };
+		return { rx: '1577nm', tx: '1270nm' };
+	return { rx: '1490nm', tx: '1310nm' };
 }
 
-function injectStyle() {
-	if (document.getElementById('xpon-status-style'))
-		return;
-	document.head.appendChild(E('style', { id: 'xpon-status-style' }, [
-		'.xpon-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}',
-		'.xpon-header-sub{margin:4px 0 0;opacity:.75;font-size:13px}',
-		'.xpon-actions{display:flex;flex-wrap:wrap;gap:8px}',
-		'.xpon-grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px;margin:0 0 12px}',
-		'.xpon-grid-4{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:0 0 18px}',
-		'.xpon-card{border:.4px solid var(--border-color-medium,#d4d4d4);padding:16px 16px;margin-top: 12px;background:var(--background-color-high,#fff);box-sizing:border-box}',
-		'.xpon-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}',
-		'.xpon-card-title{font-size:13px;font-weight:600;opacity:.8}',
-		'.xpon-kpi-label{font-size:12px;opacity:.72;margin-bottom:4px}',
-		'.xpon-kpi-value{font-size:18px;font-weight:600;overflow-wrap:anywhere}',
-		'.xpon-kpi-sub{font-size:12px;opacity:.68;margin-top:3px;overflow-wrap:anywhere}',
-		'.xpon-big-val{font-size:28px;font-weight:700;line-height:1.15;letter-spacing:-0.02em}',
-		'.xpon-big-unit{font-size:13px;font-weight:400;opacity:.7;margin-left:4px}',
-		'.xpon-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11px;line-height:1.35;font-weight:600;border:1px solid transparent;white-space:nowrap;text-transform:none}',
-		'.xpon-pill-ok{background:rgba(34,197,94,.14);color:#22c55e;border-color:rgba(34,197,94,.35)}',
-		'.xpon-pill-warn{background:rgba(245,158,11,.15);color:#f59e0b;border-color:rgba(245,158,11,.38)}',
-		'.xpon-pill-err{background:rgba(239,68,68,.15);color:#ef4444;border-color:rgba(239,68,68,.38)}',
-		'.xpon-pill-muted{background:var(--background-color-medium,rgba(128,128,128,.14));color:inherit;opacity:.88;border-color:var(--border-color-medium,#555)}',
-		'.xpon-steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:10px 0 12px}',
-		'.xpon-step{position:relative;overflow:hidden;text-align:center;padding:8px 4px;border-radius:5px;font-size:12px;line-height:1.2;font-weight:600;border:1px solid var(--border-color-medium,#666);background:var(--background-color-medium,rgba(128,128,128,.1));opacity:.65;transition:background .25s ease,border-color .25s ease,color .25s ease,opacity .25s ease}',
-		'.xpon-step-passed{background:rgba(34,197,94,.14);border-color:rgba(34,197,94,.38);color:#22c55e;opacity:.92}',
-		'.xpon-step-active{background:#16a34a;border-color:#15803d;color:#fff;opacity:1;animation:xpon-pulse-ok 2.6s ease-in-out infinite}',
-		'.xpon-step-warn{background:#d97706;border-color:#b45309;color:#fff;opacity:1;animation:xpon-pulse-warn 1.5s ease-in-out infinite}',
-		'.xpon-step-warn::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.28) 50%,transparent 75%);transform:translateX(-100%);animation:xpon-shimmer 1.8s ease-in-out infinite}',
-		'.xpon-step-err{background:#dc2626;border-color:#b91c1c;color:#fff;opacity:1;animation:xpon-pulse-err 1.8s ease-in-out infinite}',
-		'.xpon-live-dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;animation:xpon-dot-blink 2s ease-in-out infinite}',
-		'@keyframes xpon-pulse-ok{0%,100%{box-shadow:0 0 0 2px rgba(34,197,94,.28)}50%{box-shadow:0 0 0 5px rgba(34,197,94,.08)}}',
-		'@keyframes xpon-pulse-warn{0%,100%{box-shadow:0 0 0 2px rgba(245,158,11,.34)}50%{box-shadow:0 0 0 5px rgba(245,158,11,.1)}}',
-		'@keyframes xpon-pulse-err{0%,100%{box-shadow:0 0 0 2px rgba(239,68,68,.34)}50%{box-shadow:0 0 0 5px rgba(239,68,68,.1)}}',
-		'@keyframes xpon-shimmer{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}',
-		'@keyframes xpon-dot-blink{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.82)}}',
-		'@media (prefers-reduced-motion:reduce){.xpon-step-active,.xpon-step-warn,.xpon-step-warn::after,.xpon-step-err,.xpon-live-dot{animation:none!important}}',
-		'.xpon-gauge-wrap{margin:12px 0 8px}',
-		'.xpon-gauge-track{position:relative;height:8px;border-radius:999px;background:var(--background-color-medium,rgba(128,128,128,.24));overflow:visible}',
-		'.xpon-gauge-safe{position:absolute;top:0;bottom:0;border-radius:999px;background:rgba(34,197,94,.45)}',
-		'.xpon-gauge-tick{position:absolute;top:-3px;width:2px;height:14px;border-radius:1px}',
-		'.xpon-gauge-tick-alarm{background:#ef4444}',
-		'.xpon-gauge-tick-warn{background:#f59e0b}',
-		'.xpon-gauge-needle{position:absolute;top:-5px;width:3px;height:18px;border-radius:2px;background:var(--text-color-high,#fff);transform:translateX(-50%);box-shadow:0 0 0 1px var(--background-color-high,#111);transition:left .35s ease}',
-		'.xpon-gauge-axis{display:flex;justify-content:space-between;font-size:11px;line-height:1.2;opacity:.7;margin-top:6px;font-family:monospace}',
-		'.xpon-meta-lines{font-size:12px;opacity:.78;line-height:1.5;margin-top:8px}',
-		'.xpon-bob-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:10px;padding-top:9px;border-top:1px solid var(--border-color-low,rgba(128,128,128,.22));font-size:12px;line-height:1.4}',
-		'.xpon-chart-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}',
-		'.xpon-legend{display:flex;flex-wrap:wrap;gap:8px}',
-		'.xpon-legend-btn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:4px;font-size:12px;line-height:1.3;cursor:pointer;user-select:none;border:1px solid var(--border-color-medium,#555);background:var(--background-color-medium,rgba(128,128,128,.1));color:inherit}',
-		'.xpon-legend-btn:hover{border-color:var(--primary-color-high,#3b82f6)}',
-		'.xpon-legend-btn.off{opacity:.42}',
-		'.xpon-dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}',
-		'.xpon-chart-box{position:relative;width:100%}',
-		'.xpon-chart-svg{width:100%;height:auto;max-height:280px;display:block}',
-		'.xpon-chart-tip{font-size:12px;opacity:.82;margin-top:6px;min-height:18px;font-family:monospace}',
-		'.xpon-vlan-list{display:flex;flex-direction:column;gap:8px;margin:10px 0 16px}',
-		'.xpon-vlan-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border:1px solid var(--border-color-medium,#555);border-radius:6px;background:var(--background-color-medium,rgba(128,128,128,.08));cursor:pointer;transition:border-color .15s,background .15s;box-sizing:border-box;width:100%;color:inherit}',
-		'.xpon-vlan-item:hover{border-color:var(--primary-color-high,#3b82f6);background:rgba(59,130,246,.08)}',
-		'.xpon-vlan-main{display:flex;flex-wrap:wrap;align-items:center;gap:10px}',
-		'.xpon-vlan-id{font-weight:700;font-size:14px;line-height:1.3;min-width:96px}',
-		'.xpon-vlan-meta{font-size:12px;line-height:1.35;opacity:.8}',
-		'.xpon-vlan-right{display:flex;align-items:center;gap:10px;font-size:12px;line-height:1.3}',
-		'.xpon-vlan-chip{display:inline-block;padding:2px 8px;margin:1px 4px 1px 0;border-radius:4px;font-size:11px;line-height:1.3;font-weight:600;border:1px solid var(--border-color-medium,#666);background:var(--background-color-medium,rgba(128,128,128,.12));cursor:pointer;color:inherit}',
-		'.xpon-vlan-chip:hover{border-color:var(--primary-color-high,#3b82f6)}',
-		'.xpon-modal-section{margin-top:14px}',
-		'.xpon-modal-section h4{margin:0 0 6px;font-size:13px;font-weight:600}',
-		'.xpon-diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}'
-	].join('')));
-}
-
-function opticalStatus(val, limits) {
-	if (val == null || !Number.isFinite(val))
-		return { cls: 'xpon-pill-muted', label: _('No signal') };
-	if (val <= limits.alarmLow || val >= limits.alarmHigh)
-		return { cls: 'xpon-pill-err', label: _('Alarm') };
-	if (val < limits.warnLow || val > limits.warnHigh)
-		return { cls: 'xpon-pill-warn', label: _('Warning') };
-	return { cls: 'xpon-pill-ok', label: _('In range') };
+function opticalStateLabel(val, limits) {
+	if (val == null || !Number.isFinite(Number(val)))
+		return _('No signal');
+	var n = Number(val);
+	if (n <= limits.alarmLow || n >= limits.alarmHigh)
+		return _('Alarm');
+	if (n < limits.warnLow || n > limits.warnHigh)
+		return _('Warning');
+	return _('In range');
 }
 
 function pct(val, min, max) {
@@ -145,202 +62,23 @@ function pct(val, min, max) {
 	return Math.max(0, Math.min(100, p));
 }
 
-function renderActivationCard(data) {
-	var dev = data.device || {};
-	var st = data.state || {};
-	var hw = data.hw || {};
-	var ploam = data.ploam || {};
-	var omci = data.omci || {};
-	var isIeee = !!dev.is_ieee;
+function renderOpticalBar(val, limits) {
+	var st = opticalStateLabel(val, limits);
+	if (val == null || !Number.isFinite(Number(val)))
+		return E('span', {}, '-- dBm (%s)'.format(st));
 
-	var steps, desc;
-	if (!isIeee) {
-		var pstate = ploam.state || 1;
-		var labels = [ 'O1', 'O2', 'O3', 'O4', 'O5' ];
-		steps = labels.map(function(lbl, idx) {
-			var num = idx + 1;
-			var cls = 'xpon-step';
-			if (pstate === 7) {
-				if (num === 1) cls += ' xpon-step-err';
-			} else if (pstate === 6) {
-				if (num < 5) cls += ' xpon-step-passed';
-				else cls += ' xpon-step-warn';
-			} else if (num < pstate) {
-				cls += ' xpon-step-passed';
-			} else if (num === pstate) {
-				cls += (pstate === 5 ? ' xpon-step-active' : ' xpon-step-warn');
-			}
-			return E('div', { 'class': cls }, lbl);
-		});
-
-		var onuId = ploam.onu_id != null ? ploam.onu_id : hw.onu_id;
-		if (st.los)
-			desc = _('Loss of optical signal (LOS). Waiting for OLT downstream light.');
-		else if (pstate === 7)
-			desc = _('Emergency stop (O7): OLT disabled this ONU.');
-		else if (pstate === 6)
-			desc = _('POPUP (O6): recovering optical link from temporary interruption.');
-		else if (pstate === 5 && st.carrier)
-			desc = _('Registered as ONU %s and provisioned: the line carries traffic.').format(txt(onuId));
-		else if (pstate === 5)
-			desc = _('Registered as ONU %s (O5); waiting for OMCI service provisioning.').format(txt(onuId));
-		else
-			desc = _('Activating with OLT (PLOAM state O%d, readiness: %s).').format(pstate, txt(st.hw_readiness_name));
-	} else {
-		var reg = st.registration || 0;
-		var elabels = [ _('Down'), _('Discovery'), _('Registering'), _('Operational') ];
-		var activeIdx = reg >= 4 ? 3 : (reg === 3 || reg === 2 ? 2 : (reg === 1 ? 1 : 0));
-		steps = elabels.map(function(lbl, idx) {
-			var cls = 'xpon-step';
-			if (idx < activeIdx) cls += ' xpon-step-passed';
-			else if (idx === activeIdx) cls += (activeIdx === 3 ? ' xpon-step-active' : (activeIdx === 0 ? ' xpon-step-err' : ' xpon-step-warn'));
-			return E('div', { 'class': cls }, lbl);
-		});
-		desc = st.carrier
-			? _('EPON link registered and carrying traffic.')
-			: _('EPON registration state: %s (readiness: %s).').format(txt(st.registration_name), txt(st.hw_readiness_name));
-	}
-
-	var carrierPill = st.carrier
-		? E('span', { 'class': 'xpon-pill xpon-pill-ok' }, [ E('span', { 'class': 'xpon-live-dot' }), _('Carrier UP') ])
-		: E('span', { 'class': 'xpon-pill xpon-pill-warn' }, [ E('span', { 'class': 'xpon-live-dot' }), _('Carrier DOWN') ]);
-
-	var extra = [
-		st.los ? E('span', { 'class': 'xpon-pill xpon-pill-err' }, _('LOS')) :
-			E('span', { 'class': 'xpon-pill xpon-pill-ok' }, _('Signal OK')),
-		' ',
-		E('span', { 'class': 'xpon-pill xpon-pill-muted' }, _('Readiness: %s').format(txt(st.hw_readiness_name)))
-	];
-	if (!isIeee && hw.superframe != null) {
-		extra.push(' ');
-		extra.push(E('span', { 'class': 'xpon-pill xpon-pill-muted' }, _('SF: %s').format(String(hw.superframe))));
-	}
-	if (!isIeee && (ploam.eqd || hw.eqd)) {
-		extra.push(' ');
-		extra.push(E('span', { 'class': 'xpon-pill xpon-pill-muted' }, _('EqD: %s').format(String(ploam.eqd || hw.eqd))));
-	}
-
-	return E('div', { 'class': 'xpon-card' }, [
-		E('div', { 'class': 'xpon-card-head' }, [
-			E('span', { 'class': 'xpon-card-title' }, _('Activation')),
-			carrierPill
-		]),
-		E('div', { 'class': 'xpon-steps' }, steps),
-		E('div', { 'class': 'xpon-meta-lines' }, desc),
-		E('div', { 'class': 'xpon-bob-strip' }, extra)
+	var n = Number(val);
+	var p = Math.round(pct(n, limits.min, limits.max));
+	return E('div', { 'class': 'cbi-progressbar', 'title': '%s dBm (%s)'.format(n.toFixed(2), st) }, [
+		E('div', { 'style': 'width:%d%%'.format(p) })
 	]);
 }
 
-function renderOpticalCard(title, dbm, limits, extraStrip) {
-	var st = opticalStatus(dbm, limits);
-	var safeLeft = pct(limits.warnLow, limits.min, limits.max);
-	var safeWidth = pct(limits.warnHigh, limits.min, limits.max) - safeLeft;
-
-	var trackChildren = [
-		E('div', { 'class': 'xpon-gauge-safe', 'style': 'left:' + safeLeft + '%;width:' + safeWidth + '%' }),
-		E('div', { 'class': 'xpon-gauge-tick xpon-gauge-tick-alarm', 'style': 'left:' + pct(limits.alarmLow, limits.min, limits.max) + '%' }),
-		E('div', { 'class': 'xpon-gauge-tick xpon-gauge-tick-alarm', 'style': 'left:' + pct(limits.alarmHigh, limits.min, limits.max) + '%' })
-	];
-	if (dbm != null && Number.isFinite(dbm)) {
-		trackChildren.push(E('div', {
-			'class': 'xpon-gauge-needle',
-			'style': 'left:' + pct(dbm, limits.min, limits.max) + '%'
-		}));
-	}
-
-	var marginLine;
-	if (dbm != null && Number.isFinite(dbm)) {
-		var aboveLow = (dbm - limits.warnLow).toFixed(1);
-		var belowHigh = (limits.warnHigh - dbm).toFixed(1);
-		marginLine = _('%s dB above low warning · %s dB below high warning').format(aboveLow, belowHigh);
-	} else {
-		marginLine = _('Optical reading unavailable or laser off.');
-	}
-
-	var nodes = [
-		E('div', { 'class': 'xpon-card-head' }, [
-			E('span', { 'class': 'xpon-card-title' }, title),
-			E('span', { 'class': 'xpon-pill ' + st.cls }, '● ' + st.label)
-		]),
-		E('div', {}, [
-			E('span', { 'class': 'xpon-big-val' }, dbm != null ? Number(dbm).toFixed(2) : '--'),
-			E('span', { 'class': 'xpon-big-unit' }, 'dBm')
-		]),
-		E('div', { 'class': 'xpon-gauge-wrap' }, [
-			E('div', { 'class': 'xpon-gauge-track' }, trackChildren),
-			E('div', { 'class': 'xpon-gauge-axis' }, limits.ticks.map(function(t) {
-				return E('span', {}, String(t));
-			}))
-		]),
-		E('div', { 'class': 'xpon-meta-lines' }, [
-			E('div', {}, marginLine),
-			E('div', {}, _('Warning: %s to %s dBm · Alarm: %s / %s dBm').format(
-				limits.warnLow.toFixed(1), limits.warnHigh.toFixed(1),
-				limits.alarmLow.toFixed(1), limits.alarmHigh.toFixed(1))),
-			E('div', {}, _('Class B+ window: %s to %s dBm').format(limits.classMin, limits.classMax))
-		])
-	];
-
-	if (extraStrip)
-		nodes.push(E('div', { 'class': 'xpon-bob-strip' }, extraStrip));
-
-	return E('div', { 'class': 'xpon-card' }, nodes);
-}
-
-function renderKpiRow(data) {
-	var dev = data.device || {};
-	var omci = data.omci || {};
-	var oam = data.oam || {};
-	var crypto = data.crypto || {};
-	var telem = data.telemetry || {};
-	var isIeee = !!dev.is_ieee;
-
-	var agentVal, agentSub;
-	if (!isIeee) {
-		agentVal = omci.operational ? _('Operational') : (omci.channel_up ? _('Channel Up') : _('Down'));
-		agentSub = _('Profile: %s · Sync: %s').format(txt(omci.olt_profile_name), txt(omci.mib_sync, '0'));
-	} else {
-		agentVal = oam.active ? _('Operational') : _('Idle');
-		agentSub = _('State: %s · Ext: %s').format(txt(oam.oam_state_name), txt(oam.ext_name, 'none'));
-	}
-
-	var oltVal = !isIeee
-		? (omci.olt_vendor_label || _('Not reported'))
-		: (oam.remote_oui && oam.remote_oui !== '00:00:00' ? oam.remote_oui : _('Not reported'));
-	var oltSub = !isIeee
-		? (omci.olt_equip_id ? _('Equip: %s').format(omci.olt_equip_id) :
-			(omci.olt_version ? _('Version: %s').format(omci.olt_version) :
-				(omci.olt_vendor ? _('OLT-G detected · Profile: %s').format(txt(omci.olt_profile_name)) : _('Waiting for OLT-G'))))
-		: _('OAM owner: %s').format(txt(oam.owner_name));
-
-	var objLabel = !isIeee ? _('MIB objects') : _('EPON links');
-	var objVal = !isIeee ? txt(omci.mib_objects, '0') : String((data.links || []).length);
-	var objSub = _('%d offload rule(s) · %d VLAN(s)').format((data.rules || []).length, (data.vlans || []).length);
-
-	var encState = crypto.state_name || 'off';
-	var encLabel = encState === 'active'
-		? _('AES Active')
-		: (encState === 'pending' ? _('Key Pending') : _('Unencrypted'));
-	var alarmFlags = [];
-	if (telem.tx_fault) alarmFlags.push(_('TX Fault'));
-	if (telem.rogue_onu) alarmFlags.push(_('Rogue ONU'));
-	if (telem.alarms) alarmFlags.push(hex(telem.alarms, 4));
-	var alarmSub = alarmFlags.length
-		? _('Alarms: %s').format(alarmFlags.join(', '))
-		: _('Alarms: None · Key #%s').format(txt(crypto.key_index, '0'));
-
-	var cards = [
-		[ !isIeee ? _('OMCI agent') : _('OAM agent'), agentVal, agentSub ],
-		[ _('OLT vendor'), oltVal, oltSub ],
-		[ objLabel, objVal, objSub ],
-		[ _('Encryption & alarms'), encLabel, alarmSub ]
-	];
-
-	return E('div', { 'class': 'xpon-grid-4' }, cards.map(function(c) {
-		return E('div', { 'class': 'xpon-card' }, [
-			E('div', { 'class': 'xpon-kpi-label' }, c[0]),
-			E('div', { 'class': 'xpon-kpi-value' }, c[1]),
-			E('div', { 'class': 'xpon-kpi-sub' }, c[2])
+function kvTable(rows) {
+	return E('table', { 'class': 'table' }, rows.map(function(r) {
+		return E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td left', 'width': '33%' }, r[0]),
+			E('td', { 'class': 'td left' }, r[1])
 		]);
 	}));
 }
@@ -363,7 +101,6 @@ function validSeriesVal(p, key) {
 	if (p[key] == null || !Number.isFinite(Number(p[key])))
 		return null;
 	var v = Number(p[key]);
-	/* Exclude laser-off / no-signal noise-floor outliers from chart scaling */
 	if (key === 'tx_dbm' && v < -10)
 		return null;
 	if (key === 'rx_dbm' && v < -38)
@@ -387,10 +124,10 @@ function seriesStats(pts, key) {
 	};
 }
 
-function renderTelemetryChart(data) {
+function renderTelemetryChart(data, onToggle) {
 	var hist = (data.telemetry_history || []).slice();
-	var tipNode = E('div', { 'class': 'xpon-chart-tip' },
-		hist.length ? _('Hover chart points to inspect timestamped RX/TX optical power and BoB temperature.') :
+	var tipNode = E('div', { 'style': 'font-size:12px;opacity:.8;margin-top:4px;font-family:monospace' },
+		hist.length ? _('Hover chart to inspect timestamped RX/TX optical power and BoB temperature.') :
 			_('Collecting optical and BoB temperature samples every 10 seconds...'));
 
 	var rxS = seriesStats(hist, 'rx_dbm');
@@ -398,28 +135,26 @@ function renderTelemetryChart(data) {
 	var tpS = seriesStats(hist, 'temp_c');
 
 	function legendBtn(key, color, label, stats, unit) {
-		return E('span', {
-			'role': 'button',
-			'tabindex': '0',
-			'class': 'xpon-legend-btn' + (chartVisible[key] ? '' : ' off'),
+		return E('button', {
+			'type': 'button',
+			'class': 'btn' + (chartVisible[key] ? '' : ' cbi-button-neutral'),
+			'style': 'margin-right:6px;margin-bottom:4px;opacity:' + (chartVisible[key] ? '1' : '0.45'),
 			'click': function() {
 				chartVisible[key] = !chartVisible[key];
-				if (lastData)
-					updateView(lastData);
+				onToggle();
 			}
 		}, [
-			E('span', { 'class': 'xpon-dot', 'style': 'background:' + color }),
-			E('span', {}, label + (stats ? ': ' + stats.cur.toFixed(2) + ' ' + unit +
-				' (' + stats.min.toFixed(1) + '..' + stats.max.toFixed(1) + ')' : ': -'))
+			E('span', { 'style': 'display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:' + color }),
+			label + (stats ? ': ' + stats.cur.toFixed(2) + ' ' + unit +
+				' (' + stats.min.toFixed(1) + '..' + stats.max.toFixed(1) + ')' : ': -')
 		]);
 	}
 
-	var W = 900, H = 240;
-	var padL = 64, padR = 58, padT = 18, padB = 30;
+	var W = 900, H = 220;
+	var padL = 64, padR = 58, padT = 16, padB = 28;
 	var plotW = W - padL - padR;
 	var plotH = H - padT - padB;
 
-	/* Left Y-axis for dBm */
 	var dbmVals = [];
 	hist.forEach(function(p) {
 		var rv = chartVisible.rx ? validSeriesVal(p, 'rx_dbm') : null;
@@ -434,7 +169,6 @@ function renderTelemetryChart(data) {
 		dbmMax += 3;
 	}
 
-	/* Right Y-axis for BoB Temperature (°C) */
 	var tVals = [];
 	hist.forEach(function(p) {
 		var cv = chartVisible.temp ? validSeriesVal(p, 'temp_c') : null;
@@ -460,27 +194,25 @@ function renderTelemetryChart(data) {
 	}
 
 	var svg = svgEl('svg', {
-		'class': 'xpon-chart-svg',
 		'viewBox': '0 0 ' + W + ' ' + H,
-		'preserveAspectRatio': 'xMidYMid meet'
+		'preserveAspectRatio': 'xMidYMid meet',
+		'style': 'width:100%;height:auto;max-height:240px;display:block'
 	});
 
-	/* Horizontal grid lines + left (dBm) & right (°C) ticks */
-	var gridSteps = 4;
-	for (var g = 0; g <= gridSteps; g++) {
-		var gy = padT + (g / gridSteps) * plotH;
+	for (var g = 0; g <= 4; g++) {
+		var gy = padT + (g / 4) * plotH;
 		svg.appendChild(svgEl('line', {
 			x1: padL, y1: gy, x2: W - padR, y2: gy,
 			stroke: 'currentColor', 'stroke-opacity': '0.16', 'stroke-dasharray': '3,3'
 		}));
-		var dVal = dbmMax - (g / gridSteps) * (dbmMax - dbmMin);
+		var dVal = dbmMax - (g / 4) * (dbmMax - dbmMin);
 		svg.appendChild(svgEl('text', {
 			x: padL - 8, y: gy + 4, 'text-anchor': 'end',
 			fill: 'currentColor', 'fill-opacity': '0.72', 'font-size': '11',
 			'font-family': 'monospace'
 		}, [ dVal.toFixed(0) + ' dBm' ]));
 
-		var cVal = tMax - (g / gridSteps) * (tMax - tMin);
+		var cVal = tMax - (g / 4) * (tMax - tMin);
 		svg.appendChild(svgEl('text', {
 			x: W - padR + 8, y: gy + 4, 'text-anchor': 'start',
 			fill: '#f59e0b', 'fill-opacity': '0.9', 'font-size': '11',
@@ -488,14 +220,12 @@ function renderTelemetryChart(data) {
 		}, [ cVal.toFixed(0) + ' °C' ]));
 	}
 
-	/* X-axis time ticks */
 	if (hist.length > 0) {
 		var xTicks = Math.min(5, hist.length);
 		for (var xi = 0; xi < xTicks; xi++) {
 			var idx = xTicks === 1 ? 0 : Math.round((xi / (xTicks - 1)) * (hist.length - 1));
-			var xx = xAt(idx);
 			svg.appendChild(svgEl('text', {
-				x: xx, y: H - 6, 'text-anchor': 'middle',
+				x: xAt(idx), y: H - 6, 'text-anchor': 'middle',
 				fill: 'currentColor', 'fill-opacity': '0.68', 'font-size': '11',
 				'font-family': 'monospace'
 			}, [ fmtTime(hist[idx].ts) ]));
@@ -505,9 +235,7 @@ function renderTelemetryChart(data) {
 	function drawLine(visKey, dataKey, yFn, color) {
 		if (!chartVisible[visKey])
 			return;
-		var d = '';
-		var pts = [];
-		var segOpen = false;
+		var d = '', pts = [], segOpen = false;
 		hist.forEach(function(p, idx) {
 			var v = validSeriesVal(p, dataKey);
 			if (v == null) {
@@ -523,12 +251,12 @@ function renderTelemetryChart(data) {
 			return;
 		if (pts.length > 1) {
 			svg.appendChild(svgEl('path', {
-				d: d.trim(), fill: 'none', stroke: color, 'stroke-width': '2.2', 'stroke-linejoin': 'round'
+				d: d.trim(), fill: 'none', stroke: color, 'stroke-width': '2', 'stroke-linejoin': 'round'
 			}));
 		}
 		var lastPt = pts[pts.length - 1];
 		svg.appendChild(svgEl('circle', {
-			cx: lastPt[0].toFixed(1), cy: lastPt[1].toFixed(1), r: '4', fill: color
+			cx: lastPt[0].toFixed(1), cy: lastPt[1].toFixed(1), r: '3.5', fill: color
 		}));
 	}
 
@@ -536,7 +264,6 @@ function renderTelemetryChart(data) {
 	drawLine('tx', 'tx_dbm', yDbm, '#3b82f6');
 	drawLine('temp', 'temp_c', yTemp, '#f59e0b');
 
-	/* Hover crosshair & hit overlay */
 	var hoverLine = svgEl('line', {
 		x1: 0, y1: padT, x2: 0, y2: padT + plotH,
 		stroke: 'currentColor', 'stroke-opacity': '0', 'stroke-width': '1'
@@ -558,7 +285,7 @@ function renderTelemetryChart(data) {
 		hoverLine.setAttribute('x1', xx.toFixed(1));
 		hoverLine.setAttribute('x2', xx.toFixed(1));
 		hoverLine.setAttribute('stroke-opacity', '0.45');
-		tipNode.textContent = '%s  |  RX: %s dBm  |  TX: %s dBm  |  BoB Temp: %s °C'.format(
+		tipNode.textContent = '%s | RX: %s dBm | TX: %s dBm | BoB Temp: %s °C'.format(
 			fmtTime(p.ts),
 			p.rx_dbm != null ? Number(p.rx_dbm).toFixed(2) : '-',
 			p.tx_dbm != null ? Number(p.tx_dbm).toFixed(2) : '-',
@@ -570,16 +297,14 @@ function renderTelemetryChart(data) {
 	});
 	svg.appendChild(hitRect);
 
-	return E('div', { 'class': 'cbi-section xpon-card' }, [
-		E('div', { 'class': 'xpon-chart-head' }, [
-			E('h3', { 'style': 'margin:0' }, _('Optical & BoB Telemetry History')),
-			E('div', { 'class': 'xpon-legend' }, [
-				legendBtn('rx', '#22c55e', _('RX Power'), rxS, 'dBm'),
-				legendBtn('tx', '#3b82f6', _('TX Power'), txS, 'dBm'),
-				legendBtn('temp', '#f59e0b', _('BoB Temp'), tpS, '°C')
-			])
+	return E('div', { 'class': 'cbi-section' }, [
+		E('h3', {}, _('Optical & BoB Telemetry History')),
+		E('div', { 'style': 'margin-bottom:8px' }, [
+			legendBtn('rx', '#22c55e', _('RX Power'), rxS, 'dBm'),
+			legendBtn('tx', '#3b82f6', _('TX Power'), txS, 'dBm'),
+			legendBtn('temp', '#f59e0b', _('BoB Temp'), tpS, '°C')
 		]),
-		E('div', { 'class': 'xpon-chart-box' }, [ svg ]),
+		svg,
 		tipNode
 	]);
 }
@@ -645,100 +370,148 @@ function showVlanModal(vlan) {
 		ruleRows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 6 }, _('No kernel offload rules recorded for this VLAN.')) ]));
 
 	ui.showModal(title, [
-		E('table', { 'class': 'table' }, summaryRows.map(function(row) {
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td left', 'width': '36%', 'style': 'font-weight:600' }, row[0]),
-				E('td', { 'class': 'td left' }, row[1])
-			]);
-		})),
-		E('div', { 'class': 'xpon-modal-section' }, [
-			E('h4', {}, _('Associated GEM Ports')),
-			E('table', { 'class': 'table' }, gemRows)
-		]),
-		E('div', { 'class': 'xpon-modal-section' }, [
-			E('h4', {}, _('Kernel Datapath Rules')),
-			E('table', { 'class': 'table' }, ruleRows)
-		]),
+		kvTable(summaryRows),
+		E('h4', { 'style': 'margin:14px 0 6px' }, _('Associated GEM Ports')),
+		E('table', { 'class': 'table' }, gemRows),
+		E('h4', { 'style': 'margin:14px 0 6px' }, _('Kernel Datapath Rules')),
+		E('table', { 'class': 'table' }, ruleRows),
 		E('div', { 'class': 'right', 'style': 'margin-top:14px' }, [
 			E('button', { 'class': 'btn cbi-button-neutral', 'click': ui.hideModal }, _('Close'))
 		])
 	]);
 }
 
+function renderLinkAndHardwareTable(data) {
+	var dev = data.device || {};
+	var st = data.state || {};
+	var hw = data.hw || {};
+	var ploam = data.ploam || {};
+	var omci = data.omci || {};
+	var oam = data.oam || {};
+	var crypto = data.crypto || {};
+	var telem = data.telemetry || {};
+	var cfg = data.config || {};
+	var isIeee = !!dev.is_ieee;
+	var wl = wavelengths(dev.tech);
+
+	var actState;
+	if (!isIeee) {
+		var pstate = ploam.state || 1;
+		actState = 'O%d (%s)'.format(pstate, txt(st.registration_name));
+	} else {
+		actState = txt(st.registration_name);
+	}
+
+	var agentSummary = !isIeee
+		? '%s · %s · MIB Sync: %s (%s %s)'.format(
+			omci.operational ? _('Operational') : (omci.channel_up ? _('Channel Up') : _('Down')),
+			_('Profile: %s').format(txt(omci.olt_profile_name)),
+			txt(omci.mib_sync, '0'),
+			txt(omci.mib_objects, '0'),
+			_('objects'))
+		: '%s · %s · Ext: %s'.format(
+			oam.active ? _('Operational') : _('Idle'),
+			txt(oam.oam_state_name),
+			txt(oam.ext_name, 'none'));
+
+	var oltSummary = !isIeee
+		? [ omci.olt_vendor_label || omci.olt_vendor, omci.olt_equip_id, omci.olt_version ]
+			.filter(function(x) { return x != null && x !== ''; }).join(' · ') || _('Not reported')
+		: (oam.remote_oui && oam.remote_oui !== '00:00:00' ? oam.remote_oui : _('Not reported'));
+
+	var alarmFlags = [];
+	if (telem.tx_fault) alarmFlags.push(_('TX Fault'));
+	if (telem.rogue_onu) alarmFlags.push(_('Rogue ONU'));
+	if (telem.alarms) alarmFlags.push(hex(telem.alarms, 4));
+	var encSummary = '%s (%s, %s #%s, %s %s)'.format(
+		txt(crypto.state_name, 'off'),
+		txt(crypto.mode_name, 'none'),
+		_('Key'),
+		txt(crypto.key_index, '0'),
+		alarmFlags.length ? _('Alarms: %s').format(alarmFlags.join(', ')) : _('No alarms'),
+		crypto.exchanges ? '· %s %s'.format(crypto.exchanges, _('exchanges')) : ''
+	).trim();
+
+	var rows = [
+		[ _('Device / Interface'), '%s (%s) · %s'.format(txt(dev.name, 'xpon0'), txt(dev.netdev), txt(dev.label || dev.tech_label, 'xPON')) ],
+		[ _('Serial Number'), txt(cfg.serial) ],
+		[ _('Link / Activation State'), '%s · %s · %s · %s'.format(
+			actState,
+			st.carrier ? _('Carrier UP') : _('Carrier DOWN'),
+			st.los ? _('LOS') : _('Signal OK'),
+			_('Readiness: %s').format(txt(st.hw_readiness_name))) ],
+		[ !isIeee ? _('OMCI Agent') : _('OAM Agent'), agentSummary ],
+		[ _('OLT Vendor'), oltSummary ],
+		[ _('Encryption & Alarms'), encSummary ],
+		[ _('RX Optical Power (%s)').format(wl.rx), renderOpticalBar(telem.rx_dbm, OPTICAL_LIMITS.rx) ],
+		[ _('TX Optical Power (%s)').format(wl.tx), renderOpticalBar(telem.tx_dbm, OPTICAL_LIMITS.tx) ],
+		[ _('BoB / Die Temperature'), '%s / %s'.format(fmtNum(telem.bosa_temp_c, 2, '°C'), fmtNum(telem.temp_c, 2, '°C')) ],
+		[ _('Supply Voltage / Bias'), '%s / %s'.format(fmtNum(telem.voltage_v, 3, 'V'), fmtNum(telem.bias_ma, 2, 'mA')) ]
+	];
+
+	if (!isIeee) {
+		rows.push(
+			[ _('ONU-ID / EqD / Superframe'), '%s / %s / %s'.format(
+				txt(ploam.onu_id != null ? ploam.onu_id : hw.onu_id),
+				txt(ploam.eqd != null ? ploam.eqd : hw.eqd),
+				txt(hw.superframe)) ],
+			[ _('ToD Sync'), hw.tod_synced ? _('Synced (%s.%ss)').format(txt(hw.tod_sec), txt(hw.tod_nsec)) : _('Not synced') ],
+			[ _('PLOAM RX / TX / Drops'), '%s / %s / %s'.format(txt(ploam.rx_msgs, '0'), txt(ploam.tx_msgs, '0'), txt(ploam.drops, '0')) ]
+		);
+	}
+
+	rows.push(
+		[ _('FEC DS / US (Corr / Uncorr CW)'), '%s / %s (%s / %s)'.format(
+			hw.fec_ds ? _('On') : _('Off'), hw.fec_us ? _('On') : _('Off'),
+			txt(hw.fec_corr_cw, '0'), txt(hw.fec_uncorr_cw, '0')) ],
+		[ _('BIP / CRC / HEC / LOF'), '%s / %s / %s / %s'.format(
+			txt(hw.bip_errors, '0'), txt(hw.rx_crc_errors, '0'),
+			txt(hw.rx_hec_errors, '0'), txt(hw.rx_lof, '0')) ],
+		[ _('MAC RX / TX Frames'), '%s / %s'.format(txt(hw.rx_frames, '0'), txt(hw.tx_frames, '0')) ]
+	);
+
+	return E('div', { 'class': 'cbi-section' }, [
+		E('h3', {}, _('Link & Optical Status')),
+		kvTable(rows)
+	]);
+}
+
 function renderProvisioningSection(data) {
 	var dev = data.device || {};
 	var isIeee = !!dev.is_ieee;
-	var tconts = data.tconts || [];
 	var gems = data.gems || [];
 	var vlans = data.vlans || [];
 	var links = data.links || [];
 
-	var vlanById = {};
+	var vlanRows = [
+		E('tr', { 'class': 'tr table-titles' }, [
+			E('th', { 'class': 'th' }, _('VLAN')),
+			E('th', { 'class': 'th' }, _('Alloc-ID')),
+			E('th', { 'class': 'th' }, _('GEM Ports')),
+			E('th', { 'class': 'th' }, _('Source')),
+			E('th', { 'class': 'th' }, _('Offload')),
+			E('th', { 'class': 'th right' }, _('Actions'))
+		])
+	];
 	vlans.forEach(function(v) {
-		vlanById[v.untagged ? 'untagged' : String(v.vid)] = v;
+		vlanRows.push(E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td' }, v.label),
+			E('td', { 'class': 'td' }, (v.alloc_ids || []).length ? v.alloc_ids.join(', ') : '-'),
+			E('td', { 'class': 'td' }, (v.gem_ids || []).length ? v.gem_ids.join(', ') : '-'),
+			E('td', { 'class': 'td' }, (v.sources || []).length ? v.sources.join(', ') : '-'),
+			E('td', { 'class': 'td' }, v.offloaded ? _('Offloaded') : _('Active')),
+			E('td', { 'class': 'td right' }, [
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button-action',
+					'click': function() { showVlanModal(v); }
+				}, _('Details'))
+			])
+		]));
 	});
+	if (vlanRows.length === 1)
+		vlanRows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 6 }, _('No VLAN services provisioned yet.')) ]));
 
-	/* Natural summary sentence */
-	var summaryText;
-	if (!isIeee) {
-		var allocIds = tconts.map(function(t) { return t.alloc_id; }).filter(function(a) { return a != null; });
-		var gemIds = gems.map(function(g) { return g.gem_port_id; });
-		var taggedVids = vlans.filter(function(v) { return !v.untagged; }).map(function(v) { return v.vid; });
-		if (!allocIds.length && !gemIds.length && !vlans.length) {
-			summaryText = _('No OLT services provisioned yet. Waiting for OMCI configuration.');
-		} else {
-			summaryText = _('The OLT grants upstream bandwidth on Alloc-ID %s and carries services on GEM port %s.').format(
-				allocIds.length ? allocIds.join(', ') : '-',
-				gemIds.length ? gemIds.join(', ') : '-'
-			);
-			if (taggedVids.length)
-				summaryText += ' ' + _('Provisioned VLANs: %s.').format(taggedVids.join(', '));
-		}
-	} else {
-		summaryText = _('%d EPON link(s) reported by the kernel MAC.').format(links.length);
-	}
-
-	/* Clickable VLAN list (tap/click -> modal) */
-	var vlanListEl;
-	if (vlans.length) {
-		vlanListEl = E('div', { 'class': 'xpon-vlan-list' }, vlans.map(function(v) {
-			var gemSummary = (v.gem_ids || []).length ? _('GEM %s').format(v.gem_ids.join(', ')) : _('No GEM');
-			var allocSummary = (v.alloc_ids || []).length ? _('Alloc-ID %s').format(v.alloc_ids.join(', ')) : '';
-			var srcSummary = (v.sources || []).length ? v.sources[0] : '';
-			var metaParts = [ gemSummary ];
-			if (allocSummary) metaParts.push(allocSummary);
-			if (srcSummary) metaParts.push(srcSummary);
-
-			return E('div', {
-				'role': 'button',
-				'tabindex': '0',
-				'class': 'xpon-vlan-item',
-				'click': function() { showVlanModal(v); },
-				'keydown': function(ev) {
-					if (ev.key === 'Enter' || ev.key === ' ') {
-						ev.preventDefault();
-						showVlanModal(v);
-					}
-				}
-			}, [
-				E('div', { 'class': 'xpon-vlan-main' }, [
-					E('span', { 'class': 'xpon-vlan-id' }, v.label),
-					E('span', { 'class': 'xpon-vlan-meta' }, metaParts.join(' · '))
-				]),
-				E('div', { 'class': 'xpon-vlan-right' }, [
-					v.offloaded
-						? E('span', { 'class': 'xpon-pill xpon-pill-ok' }, _('Offloaded'))
-						: E('span', { 'class': 'xpon-pill xpon-pill-muted' }, _('Active')),
-					E('span', { 'style': 'opacity:.72' }, _('Details ›'))
-				])
-			]);
-		}));
-	} else {
-		vlanListEl = E('div', { 'class': 'alert-message notice', 'style': 'margin:10px 0 14px' },
-			_('No VLAN services provisioned yet.'));
-	}
-
-	/* GEM Port table (ITU-T) or LLID table (IEEE EPON) */
 	var portTable;
 	if (!isIeee) {
 		var rows = [
@@ -746,7 +519,7 @@ function renderProvisioningSection(data) {
 				E('th', { 'class': 'th' }, _('GEM Port')),
 				E('th', { 'class': 'th' }, _('Direction')),
 				E('th', { 'class': 'th' }, _('Type')),
-				E('th', { 'class': 'th' }, _('Alloc-ID (T-CONT)')),
+				E('th', { 'class': 'th' }, _('Alloc-ID')),
 				E('th', { 'class': 'th' }, _('802.1p Mapper')),
 				E('th', { 'class': 'th' }, _('VLANs')),
 				E('th', { 'class': 'th' }, _('Crypto')),
@@ -758,25 +531,9 @@ function renderProvisioningSection(data) {
 			var mapperTxt = (g.mappers || []).length
 				? g.mappers.map(function(m) { return '%d (p %s)'.format(m.entity_id, m.priorities); }).join(', ')
 				: '-';
-			var vlanCell = (g.vlans || []).length
-				? g.vlans.map(function(vid) {
-					return E('span', {
-						'role': 'button',
-						'tabindex': '0',
-						'class': 'xpon-vlan-chip',
-						'click': function() {
-							if (vlanById[String(vid)])
-								showVlanModal(vlanById[String(vid)]);
-						}
-					}, String(vid));
-				})
-				: '-';
 			var uniTxt = (g.uni_labels || []).length ? g.uni_labels.join(', ') : '-';
 			if (g.rule_count)
-				uniTxt += ' (%d rule%s)'.format(g.rule_count, g.rule_count === 1 ? '' : 's');
-			var cryptoPill = g.crypto_state_name === 'active'
-				? E('span', { 'class': 'xpon-pill xpon-pill-ok' }, _('AES'))
-				: E('span', { 'class': 'xpon-pill xpon-pill-muted' }, txt(g.crypto_state_name, 'off'));
+				uniTxt += ' (%d)'.format(g.rule_count);
 
 			rows.push(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td' }, String(g.gem_port_id)),
@@ -784,8 +541,8 @@ function renderProvisioningSection(data) {
 				E('td', { 'class': 'td' }, txt(g.type_name)),
 				E('td', { 'class': 'td' }, g.alloc_id ? String(g.alloc_id) : '-'),
 				E('td', { 'class': 'td' }, mapperTxt),
-				E('td', { 'class': 'td' }, vlanCell),
-				E('td', { 'class': 'td' }, cryptoPill),
+				E('td', { 'class': 'td' }, (g.vlans || []).length ? g.vlans.join(', ') : '-'),
+				E('td', { 'class': 'td' }, txt(g.crypto_state_name, 'off')),
 				E('td', { 'class': 'td' }, uniTxt),
 				E('td', { 'class': 'td' }, '%s / %s'.format(txt(g.rx_packets, '0'), txt(g.tx_packets, '0')))
 			]));
@@ -821,13 +578,15 @@ function renderProvisioningSection(data) {
 		portTable = E('table', { 'class': 'table' }, lrows);
 	}
 
-	return E('div', { 'class': 'cbi-section xpon-card' }, [
-		E('h3', { 'style': 'margin:0 0 6px' }, _('What the OLT provisioned')),
-		E('p', { 'style': 'margin:0 0 10px;opacity:.8' }, summaryText),
-		E('h4', { 'style': 'margin:8px 0 6px;font-size:13px;opacity:.8' }, _('Provisioned VLANs (click an entry for details)')),
-		vlanListEl,
-		E('h4', { 'style': 'margin:12px 0 6px;font-size:13px;opacity:.8' }, !isIeee ? _('GEM Ports') : _('EPON Links (LLIDs)')),
-		portTable
+	return E('div', {}, [
+		E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Provisioned VLANs')),
+			E('table', { 'class': 'table' }, vlanRows)
+		]),
+		E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, !isIeee ? _('GEM Ports') : _('EPON Links (LLIDs)')),
+			portTable
+		])
 	]);
 }
 
@@ -843,150 +602,69 @@ function renderServicesSection(data) {
 	var sipAgents = voip.sip_agents || [];
 	var sipUsers = voip.sip_users || [];
 
-	var hasAny = tr069.length || ipHosts.length || iptvProfs.length ||
-		iptvGems.length || sipAgents.length || sipUsers.length || svc.time_status;
-	if (!hasAny)
-		return E('div');
-
-	var cards = [];
+	var sections = [];
 
 	if (iptvProfs.length || iptvGems.length) {
 		var p0 = iptvProfs[0] || {};
-		var rows = [
-			[ _('Multicast GEM Ports'), iptvGems.length ? iptvGems.join(', ') : '-' ],
-			[ _('IGMP Version / Mode'), iptvProfs.length ? 'v%s (%s)'.format(txt(p0.igmp_version, '2'), txt(p0.igmp_function_name, 'snooping')) : '-' ],
-			[ _('Fast Leave / Robustness'), iptvProfs.length ? '%s / %s'.format(p0.immediate_leave ? _('Yes') : _('No'), txt(p0.robustness, '2')) : '-' ],
-			[ _('Upstream / Downstream VLAN'), '%s / %s'.format(txt(p0.upstream_vid), txt(p0.downstream_vid)) ],
-			[ _('Subscribers / Querier IP'), '%d / %s'.format(iptvSubs.length, txt(p0.querier_ip)) ]
-		];
-		cards.push(E('div', { 'class': 'xpon-card' }, [
-			E('h4', { 'style': 'margin:0 0 8px;font-size:13px' }, _('IPTV / Multicast (ME 281 / 309 / 310)')),
-			E('table', { 'class': 'table' }, rows.map(function(r) {
-				return E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'width': '48%' }, r[0]),
-					E('td', { 'class': 'td left' }, txt(r[1]))
-				]);
-			}))
+		sections.push(E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('IPTV / Multicast (ME 281 / 309 / 310)')),
+			kvTable([
+				[ _('Multicast GEM Ports'), iptvGems.length ? iptvGems.join(', ') : '-' ],
+				[ _('IGMP Version / Mode'), iptvProfs.length ? 'v%s (%s)'.format(txt(p0.igmp_version, '2'), txt(p0.igmp_function_name, 'snooping')) : '-' ],
+				[ _('Fast Leave / Robustness'), iptvProfs.length ? '%s / %s'.format(p0.immediate_leave ? _('Yes') : _('No'), txt(p0.robustness, '2')) : '-' ],
+				[ _('Upstream / Downstream VLAN'), '%s / %s'.format(txt(p0.upstream_vid), txt(p0.downstream_vid)) ],
+				[ _('Subscribers / Querier IP'), '%d / %s'.format(iptvSubs.length, txt(p0.querier_ip)) ]
+			])
 		]));
 	}
 
 	if (tr069.length) {
 		var t0 = tr069[0];
-		var tRows = [
-			[ _('Admin State'), t0.enabled ? _('Enabled') : _('Disabled') ],
-			[ _('ACS URL'), txt(t0.acs_url) ],
-			[ _('ACS Username'), txt(t0.acs_username) ],
-			[ _('VLAN / PCP'), t0.vlan_id != null ? '%d (p%d)'.format(t0.vlan_id, t0.pcp || 0) : '-' ],
-			[ _('IP Host ME'), t0.ip_host_id != null ? '0x%04x'.format(t0.ip_host_id) : '-' ]
-		];
-		cards.push(E('div', { 'class': 'xpon-card' }, [
-			E('h4', { 'style': 'margin:0 0 8px;font-size:13px' }, _('TR-069 / CWMP (ME 340 / 137 / 148)')),
-			E('table', { 'class': 'table' }, tRows.map(function(r) {
-				return E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'width': '48%' }, r[0]),
-					E('td', { 'class': 'td left' }, txt(r[1]))
-				]);
-			}))
+		sections.push(E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('TR-069 / CWMP (ME 340 / 137 / 148)')),
+			kvTable([
+				[ _('Admin State'), t0.enabled ? _('Enabled') : _('Disabled') ],
+				[ _('ACS URL'), txt(t0.acs_url) ],
+				[ _('ACS Username'), txt(t0.acs_username) ],
+				[ _('VLAN / PCP'), t0.vlan_id != null ? '%d (p%d)'.format(t0.vlan_id, t0.pcp || 0) : '-' ],
+				[ _('IP Host ME'), t0.ip_host_id != null ? hex(t0.ip_host_id, 4) : '-' ]
+			])
 		]));
 	}
 
 	if (sipAgents.length || sipUsers.length) {
 		var a0 = sipAgents[0] || {};
-		var uList = sipUsers.map(function(u) { return u.user_part_aor || u.username || ('0x' + Number(u.entity_id).toString(16)); });
-		var vRows = [
-			[ _('SIP Proxy / Outbound'), '%s / %s'.format(txt(a0.proxy_server), txt(a0.outbound_proxy)) ],
-			[ _('Registrar'), txt(a0.registrar) ],
-			[ _('Configured Lines (%d)').format(sipUsers.length), uList.length ? uList.join(', ') : '-' ],
-			[ _('Media / RTP Profiles'), '%d / %d'.format((voip.media_profiles || []).length, (voip.rtp_profiles || []).length) ],
-			[ _('POTS UNIs'), String(voip.pots_count || 0) ]
-		];
-		cards.push(E('div', { 'class': 'xpon-card' }, [
-			E('h4', { 'style': 'margin:0 0 8px;font-size:13px' }, _('VoIP / SIP (ME 150 / 153 / 142 / 143)')),
-			E('table', { 'class': 'table' }, vRows.map(function(r) {
-				return E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'width': '48%' }, r[0]),
-					E('td', { 'class': 'td left' }, txt(r[1]))
-				]);
-			}))
+		var uList = sipUsers.map(function(u) { return u.user_part_aor || u.username || hex(u.entity_id, 4); });
+		sections.push(E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('VoIP / SIP (ME 150 / 153 / 142 / 143)')),
+			kvTable([
+				[ _('SIP Proxy / Outbound'), '%s / %s'.format(txt(a0.proxy_server), txt(a0.outbound_proxy)) ],
+				[ _('Registrar'), txt(a0.registrar) ],
+				[ _('Configured Lines (%d)').format(sipUsers.length), uList.length ? uList.join(', ') : '-' ],
+				[ _('Media / RTP Profiles'), '%d / %d'.format((voip.media_profiles || []).length, (voip.rtp_profiles || []).length) ],
+				[ _('POTS UNIs'), String(voip.pots_count || 0) ]
+			])
 		]));
 	}
 
 	if (ipHosts.length) {
-		var ihRows = ipHosts.map(function(ih) {
-			var mode = ih.dhcp ? 'DHCP' : (ih.ip ? ih.ip : _('Unconfigured'));
-			var cur = ih.current_ip ? ' → ' + ih.current_ip : '';
-			return [
-				'%s (0x%04x)'.format(ih.role.toUpperCase(), ih.entity_id),
-				'%s%s%s'.format(mode, cur, ih.vlan_id != null ? ' · VLAN ' + ih.vlan_id : '')
-			];
-		});
-		cards.push(E('div', { 'class': 'xpon-card' }, [
-			E('h4', { 'style': 'margin:0 0 8px;font-size:13px' }, _('IP Host / Management WAN (ME 134 / 136)')),
-			E('table', { 'class': 'table' }, ihRows.map(function(r) {
-				return E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'width': '48%' }, r[0]),
-					E('td', { 'class': 'td left' }, txt(r[1]))
-				]);
+		sections.push(E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('IP Host / Management WAN (ME 134 / 136)')),
+			kvTable(ipHosts.map(function(ih) {
+				var mode = ih.dhcp ? 'DHCP' : (ih.ip ? ih.ip : _('Unconfigured'));
+				var cur = ih.current_ip ? ' → ' + ih.current_ip : '';
+				return [
+					'%s (%s)'.format(String(ih.role || 'host').toUpperCase(), hex(ih.entity_id, 4)),
+					'%s%s%s'.format(mode, cur, ih.vlan_id != null ? ' · VLAN ' + ih.vlan_id : '')
+				];
 			}))
 		]));
 	}
 
-	return E('div', { 'class': 'cbi-section' }, [
-		E('div', { 'class': 'xpon-diag-grid' }, cards)
-	]);
+	return E('div', {}, sections);
 }
 
-function renderDiagnosticsSection(data) {
-	var hw = data.hw || {};
-	var ploam = data.ploam || {};
-	var telem = data.telemetry || {};
-	var crypto = data.crypto || {};
-	var dev = data.device || {};
-	var cfg = data.config || {};
-
-	function kvTable(title, rows) {
-		return E('div', { 'class': 'xpon-card' }, [
-			E('h4', { 'style': 'margin:0 0 8px;font-size:13px' }, title),
-			E('table', { 'class': 'table' }, rows.map(function(r) {
-				return E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'width': '48%' }, r[0]),
-					E('td', { 'class': 'td left' }, txt(r[1]))
-				]);
-			}))
-		]);
-	}
-
-	var leftRows = [
-		[ _('Device / Netdev'), '%s (%s)'.format(txt(dev.name, 'xpon0'), txt(dev.netdev)) ],
-		[ _('Serial Number'), txt(cfg.serial) ],
-		[ _('Superframe'), txt(hw.superframe) ],
-		[ _('ONU-ID / EqD'), '%s / %s'.format(txt(ploam.onu_id != null ? ploam.onu_id : hw.onu_id), txt(ploam.eqd != null ? ploam.eqd : hw.eqd)) ],
-		[ _('ToD Sync'), hw.tod_synced ? _('Synced (%s.%ss)').format(txt(hw.tod_sec), txt(hw.tod_nsec)) : _('Not synced') ],
-		[ _('FEC DS / US'), '%s / %s'.format(hw.fec_ds ? _('On') : _('Off'), hw.fec_us ? _('On') : _('Off')) ],
-		[ _('FEC Corrected / Uncorr CW'), '%s / %s'.format(txt(hw.fec_corr_cw, '0'), txt(hw.fec_uncorr_cw, '0')) ],
-		[ _('BIP / CRC / HEC / LOF'), '%s / %s / %s / %s'.format(txt(hw.bip_errors, '0'), txt(hw.rx_crc_errors, '0'), txt(hw.rx_hec_errors, '0'), txt(hw.rx_lof, '0')) ]
-	];
-
-	var rightRows = [
-		[ _('BoB / Die Temperature'), '%s / %s'.format(fmtNum(telem.bosa_temp_c, 2, '°C'), fmtNum(telem.temp_c, 2, '°C')) ],
-		[ _('Supply Voltage'), fmtNum(telem.voltage_v, 3, 'V') ],
-		[ _('Laser Bias Current'), fmtNum(telem.bias_ma, 2, 'mA') ],
-		[ _('Optical RX / TX Power'), '%s / %s'.format(fmtNum(telem.rx_dbm, 2, 'dBm'), fmtNum(telem.tx_dbm, 2, 'dBm')) ],
-		[ _('Encryption Mode / Exchanges'), '%s / %s'.format(txt(crypto.mode_name), txt(crypto.exchanges, '0')) ],
-		[ _('Key Switch Superframe'), txt(crypto.switch_superframe, '0') ],
-		[ _('PLOAM RX / TX / Drops'), '%s / %s / %s'.format(txt(ploam.rx_msgs, '0'), txt(ploam.tx_msgs, '0'), txt(ploam.drops, '0')) ],
-		[ _('MAC RX / TX Frames'), '%s / %s'.format(txt(hw.rx_frames, '0'), txt(hw.tx_frames, '0')) ]
-	];
-
-	return E('div', { 'class': 'cbi-section' }, [
-		E('div', { 'class': 'xpon-diag-grid' }, [
-			kvTable(_('Hardware & Link Counters'), leftRows),
-			kvTable(_('Optical DDMI & Protocol Telemetry'), rightRows)
-		])
-	]);
-}
-
-function confirmAction(title, body, btnLabel, fn) {
+function confirmAction(title, body, btnLabel, fn, onDone) {
 	ui.showModal(title, [
 		E('p', {}, body),
 		E('div', { 'class': 'right' }, [
@@ -998,7 +676,7 @@ function confirmAction(title, body, btnLabel, fn) {
 					ui.hideModal();
 					return fn().then(function() {
 						ui.addNotification(null, E('p', {}, _('%s triggered successfully.').format(title)));
-						return loadOverview().then(updateView);
+						return onDone();
 					}).catch(function(err) {
 						ui.addNotification(null, E('p', {}, _('%s failed: %s').format(title, err?.message || err)), 'error');
 					});
@@ -1008,519 +686,183 @@ function confirmAction(title, body, btnLabel, fn) {
 	]);
 }
 
-var dash = null;
-
-function setText(el, val) {
-	var s = String(val);
-	if (el && el.textContent !== s)
-		el.textContent = s;
-}
-
-function setClass(el, cls) {
-	if (el && el.className !== cls)
-		el.className = cls;
-}
-
-function createOpticalCardState(limits, withBob) {
-	var safeLeft = pct(limits.warnLow, limits.min, limits.max);
-	var safeWidth = pct(limits.warnHigh, limits.min, limits.max) - safeLeft;
-
-	var titleEl = E('span', { 'class': 'xpon-card-title' }, '');
-	var pillEl = E('span', { 'class': 'xpon-pill xpon-pill-muted' }, '');
-	var valEl = E('span', { 'class': 'xpon-big-val' }, '--');
-	var needleEl = E('div', { 'class': 'xpon-gauge-needle', 'style': 'left:0%;display:none' });
-	var marginEl = E('div', {}, '');
-	var bobTempEl = null, bobVoltEl = null, bobBiasEl = null;
-
-	var nodes = [
-		E('div', { 'class': 'xpon-card-head' }, [ titleEl, pillEl ]),
-		E('div', {}, [ valEl, E('span', { 'class': 'xpon-big-unit' }, 'dBm') ]),
-		E('div', { 'class': 'xpon-gauge-wrap' }, [
-			E('div', { 'class': 'xpon-gauge-track' }, [
-				E('div', { 'class': 'xpon-gauge-safe', 'style': 'left:' + safeLeft + '%;width:' + safeWidth + '%' }),
-				E('div', { 'class': 'xpon-gauge-tick xpon-gauge-tick-alarm', 'style': 'left:' + pct(limits.alarmLow, limits.min, limits.max) + '%' }),
-				E('div', { 'class': 'xpon-gauge-tick xpon-gauge-tick-alarm', 'style': 'left:' + pct(limits.alarmHigh, limits.min, limits.max) + '%' }),
-				needleEl
-			]),
-			E('div', { 'class': 'xpon-gauge-axis' }, limits.ticks.map(function(t) {
-				return E('span', {}, String(t));
-			}))
-		]),
-		E('div', { 'class': 'xpon-meta-lines' }, [
-			marginEl,
-			E('div', {}, _('Warning: %s to %s dBm · Alarm: %s / %s dBm').format(
-				limits.warnLow.toFixed(1), limits.warnHigh.toFixed(1),
-				limits.alarmLow.toFixed(1), limits.alarmHigh.toFixed(1))),
-			E('div', {}, _('Class B+ window: %s to %s dBm').format(limits.classMin, limits.classMax))
-		])
-	];
-
-	if (withBob) {
-		bobTempEl = E('span', {}, '');
-		bobVoltEl = E('span', {}, '');
-		bobBiasEl = E('span', {}, '');
-		nodes.push(E('div', { 'class': 'xpon-bob-strip' }, [ bobTempEl, bobVoltEl, bobBiasEl ]));
-	}
-
-	return {
-		el: E('div', { 'class': 'xpon-card' }, nodes),
-		titleEl: titleEl,
-		pillEl: pillEl,
-		valEl: valEl,
-		needleEl: needleEl,
-		marginEl: marginEl,
-		bobTempEl: bobTempEl,
-		bobVoltEl: bobVoltEl,
-		bobBiasEl: bobBiasEl,
-		limits: limits
-	};
-}
-
-function updateOpticalCardState(card, title, dbm, telem) {
-	var st = opticalStatus(dbm, card.limits);
-	setText(card.titleEl, title);
-	setClass(card.pillEl, 'xpon-pill ' + st.cls);
-	setText(card.pillEl, '● ' + st.label);
-
-	if (dbm != null && Number.isFinite(Number(dbm))) {
-		var n = Number(dbm);
-		setText(card.valEl, n.toFixed(2));
-		card.needleEl.style.display = '';
-		card.needleEl.style.left = pct(n, card.limits.min, card.limits.max) + '%';
-		setText(card.marginEl, _('%s dB above low warning · %s dB below high warning').format(
-			(n - card.limits.warnLow).toFixed(1),
-			(card.limits.warnHigh - n).toFixed(1)));
-	} else {
-		setText(card.valEl, '--');
-		card.needleEl.style.display = 'none';
-		setText(card.marginEl, _('Optical reading unavailable or laser off.'));
-	}
-
-	if (card.bobTempEl && telem) {
-		setText(card.bobTempEl, _('BoB Temp: %s').format(fmtNum(telem.effective_temp_c, 1, '°C')));
-		setText(card.bobVoltEl, _('Volt: %s').format(fmtNum(telem.voltage_v, 2, 'V')));
-		setText(card.bobBiasEl, _('Bias: %s').format(fmtNum(telem.bias_ma, 1, 'mA')));
-	}
-}
-
-function createActivationCardState(isIeee) {
-	var carrierDot = E('span', { 'class': 'xpon-live-dot' });
-	var carrierTxt = document.createTextNode('');
-	var carrierPill = E('span', { 'class': 'xpon-pill xpon-pill-warn' }, [ carrierDot, carrierTxt ]);
-	var labels = !isIeee ? [ 'O1', 'O2', 'O3', 'O4', 'O5' ] : [ _('Down'), _('Discovery'), _('Registering'), _('Operational') ];
-	var stepEls = labels.map(function(lbl) {
-		return E('div', { 'class': 'xpon-step' }, lbl);
-	});
-	var descEl = E('div', { 'class': 'xpon-meta-lines' }, '');
-	var sigPill = E('span', { 'class': 'xpon-pill xpon-pill-ok' }, '');
-	var readyPill = E('span', { 'class': 'xpon-pill xpon-pill-muted' }, '');
-	var sfPill = E('span', { 'class': 'xpon-pill xpon-pill-muted', 'style': 'display:none' }, '');
-	var eqdPill = E('span', { 'class': 'xpon-pill xpon-pill-muted', 'style': 'display:none' }, '');
-
-	return {
-		isIeee: isIeee,
-		el: E('div', { 'class': 'xpon-card' }, [
-			E('div', { 'class': 'xpon-card-head' }, [
-				E('span', { 'class': 'xpon-card-title' }, _('Activation')),
-				carrierPill
-			]),
-			E('div', { 'class': 'xpon-steps' }, stepEls),
-			descEl,
-			E('div', { 'class': 'xpon-bob-strip' }, [ sigPill, readyPill, sfPill, eqdPill ])
-		]),
-		carrierPill: carrierPill,
-		carrierTxt: carrierTxt,
-		stepEls: stepEls,
-		descEl: descEl,
-		sigPill: sigPill,
-		readyPill: readyPill,
-		sfPill: sfPill,
-		eqdPill: eqdPill
-	};
-}
-
-function updateActivationCardState(card, data) {
-	var st = data.state || {};
-	var hw = data.hw || {};
-	var ploam = data.ploam || {};
-	var isIeee = card.isIeee;
-	var desc;
-
-	if (!isIeee) {
-		var pstate = ploam.state || 1;
-		for (var i = 0; i < card.stepEls.length; i++) {
-			var num = i + 1;
-			var cls = 'xpon-step';
-			if (pstate === 7) {
-				if (num === 1) cls += ' xpon-step-err';
-			} else if (pstate === 6) {
-				if (num < 5) cls += ' xpon-step-passed';
-				else cls += ' xpon-step-warn';
-			} else if (num < pstate) {
-				cls += ' xpon-step-passed';
-			} else if (num === pstate) {
-				cls += (pstate === 5 ? ' xpon-step-active' : ' xpon-step-warn');
-			}
-			setClass(card.stepEls[i], cls);
-		}
-		var onuId = ploam.onu_id != null ? ploam.onu_id : hw.onu_id;
-		if (st.los)
-			desc = _('Loss of optical signal (LOS). Waiting for OLT downstream light.');
-		else if (pstate === 7)
-			desc = _('Emergency stop (O7): OLT disabled this ONU.');
-		else if (pstate === 6)
-			desc = _('POPUP (O6): recovering optical link from temporary interruption.');
-		else if (pstate === 5 && st.carrier)
-			desc = _('Registered as ONU %s and provisioned: the line carries traffic.').format(txt(onuId));
-		else if (pstate === 5)
-			desc = _('Registered as ONU %s (O5); waiting for OMCI service provisioning.').format(txt(onuId));
-		else
-			desc = _('Activating with OLT (PLOAM state O%d, readiness: %s).').format(pstate, txt(st.hw_readiness_name));
-	} else {
-		var reg = st.registration || 0;
-		var activeIdx = reg >= 4 ? 3 : (reg === 3 || reg === 2 ? 2 : (reg === 1 ? 1 : 0));
-		for (var j = 0; j < card.stepEls.length; j++) {
-			var ecls = 'xpon-step';
-			if (j < activeIdx) ecls += ' xpon-step-passed';
-			else if (j === activeIdx) ecls += (activeIdx === 3 ? ' xpon-step-active' : (activeIdx === 0 ? ' xpon-step-err' : ' xpon-step-warn'));
-			setClass(card.stepEls[j], ecls);
-		}
-		desc = st.carrier
-			? _('EPON link registered and carrying traffic.')
-			: _('EPON registration state: %s (readiness: %s).').format(txt(st.registration_name), txt(st.hw_readiness_name));
-	}
-
-	setClass(card.carrierPill, st.carrier ? 'xpon-pill xpon-pill-ok' : 'xpon-pill xpon-pill-warn');
-	setText(card.carrierTxt, st.carrier ? _('Carrier UP') : _('Carrier DOWN'));
-	setText(card.descEl, desc);
-	setClass(card.sigPill, st.los ? 'xpon-pill xpon-pill-err' : 'xpon-pill xpon-pill-ok');
-	setText(card.sigPill, st.los ? _('LOS') : _('Signal OK'));
-	setText(card.readyPill, _('Readiness: %s').format(txt(st.hw_readiness_name)));
-
-	if (!isIeee && hw.superframe != null) {
-		card.sfPill.style.display = '';
-		setText(card.sfPill, _('SF: %s').format(String(hw.superframe)));
-	} else {
-		card.sfPill.style.display = 'none';
-	}
-	if (!isIeee && (ploam.eqd || hw.eqd)) {
-		card.eqdPill.style.display = '';
-		setText(card.eqdPill, _('EqD: %s').format(String(ploam.eqd || hw.eqd)));
-	} else {
-		card.eqdPill.style.display = 'none';
-	}
-}
-
-function createKpiRowState() {
-	var items = [];
-	for (var i = 0; i < 4; i++) {
-		var lbl = E('div', { 'class': 'xpon-kpi-label' }, '');
-		var val = E('div', { 'class': 'xpon-kpi-value' }, '');
-		var sub = E('div', { 'class': 'xpon-kpi-sub' }, '');
-		items.push({
-			el: E('div', { 'class': 'xpon-card' }, [ lbl, val, sub ]),
-			lbl: lbl, val: val, sub: sub
-		});
-	}
-	return {
-		el: E('div', { 'class': 'xpon-grid-4' }, items.map(function(it) { return it.el; })),
-		items: items
-	};
-}
-
-function updateKpiRowState(kpi, data) {
-	var dev = data.device || {};
-	var omci = data.omci || {};
-	var oam = data.oam || {};
-	var crypto = data.crypto || {};
-	var telem = data.telemetry || {};
-	var isIeee = !!dev.is_ieee;
-
-	var agentVal = !isIeee
-		? (omci.operational ? _('Operational') : (omci.channel_up ? _('Channel Up') : _('Down')))
-		: (oam.active ? _('Operational') : _('Idle'));
-	var agentSub = !isIeee
-		? _('Profile: %s · Sync: %s').format(txt(omci.olt_profile_name), txt(omci.mib_sync, '0'))
-		: _('State: %s · Ext: %s').format(txt(oam.oam_state_name), txt(oam.ext_name, 'none'));
-
-	var oltVal = !isIeee
-		? (omci.olt_vendor_label || _('Not reported'))
-		: (oam.remote_oui && oam.remote_oui !== '00:00:00' ? oam.remote_oui : _('Not reported'));
-	var oltSub = !isIeee
-		? (omci.olt_equip_id ? _('Equip: %s').format(omci.olt_equip_id) :
-			(omci.olt_version ? _('Version: %s').format(omci.olt_version) :
-				(omci.olt_vendor ? _('OLT-G detected · Profile: %s').format(txt(omci.olt_profile_name)) : _('Waiting for OLT-G'))))
-		: _('OAM owner: %s').format(txt(oam.owner_name));
-
-	var objLabel = !isIeee ? _('MIB objects') : _('EPON links');
-	var objVal = !isIeee ? txt(omci.mib_objects, '0') : String((data.links || []).length);
-	var objSub = _('%d offload rule(s) · %d VLAN(s)').format((data.rules || []).length, (data.vlans || []).length);
-
-	var encState = crypto.state_name || 'off';
-	var encLabel = encState === 'active'
-		? _('AES Active')
-		: (encState === 'pending' ? _('Key Pending') : _('Unencrypted'));
-	var alarmFlags = [];
-	if (telem.tx_fault) alarmFlags.push(_('TX Fault'));
-	if (telem.rogue_onu) alarmFlags.push(_('Rogue ONU'));
-	if (telem.alarms) alarmFlags.push(hex(telem.alarms, 4));
-	var alarmSub = alarmFlags.length
-		? _('Alarms: %s').format(alarmFlags.join(', '))
-		: _('Alarms: None · Key #%s').format(txt(crypto.key_index, '0'));
-
-	var vals = [
-		[ !isIeee ? _('OMCI agent') : _('OAM agent'), agentVal, agentSub ],
-		[ _('OLT vendor'), oltVal, oltSub ],
-		[ objLabel, objVal, objSub ],
-		[ _('Encryption & alarms'), encLabel, alarmSub ]
-	];
-	for (var i = 0; i < 4; i++) {
-		setText(kpi.items[i].lbl, vals[i][0]);
-		setText(kpi.items[i].val, vals[i][1]);
-		setText(kpi.items[i].sub, vals[i][2]);
-	}
-}
-
-function createDiagnosticsState() {
-	var leftLabels = [
-		_('Device / Netdev'), _('Serial Number'), _('Superframe'), _('ONU-ID / EqD'),
-		_('ToD Sync'), _('FEC DS / US'), _('FEC Corrected / Uncorr CW'), _('BIP / CRC / HEC / LOF')
-	];
-	var rightLabels = [
-		_('BoB / Die Temperature'), _('Supply Voltage'), _('Laser Bias Current'),
-		_('Optical RX / TX Power'), _('Encryption Mode / Exchanges'), _('Key Switch Superframe'),
-		_('PLOAM RX / TX / Drops'), _('MAC RX / TX Frames')
-	];
-	var leftCells = [], rightCells = [];
-
-	function buildTbl(title, labels, outCells) {
-		return E('div', { 'class': 'xpon-card' }, [
-			E('h4', { 'style': 'margin:0 0 8px;font-size:13px' }, title),
-			E('table', { 'class': 'table' }, labels.map(function(lbl) {
-				var td = E('td', { 'class': 'td left' }, '-');
-				outCells.push(td);
-				return E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'width': '48%' }, lbl),
-					td
-				]);
-			}))
-		]);
-	}
-
-	return {
-		el: E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'class': 'xpon-diag-grid' }, [
-				buildTbl(_('Hardware & Link Counters'), leftLabels, leftCells),
-				buildTbl(_('Optical DDMI & Protocol Telemetry'), rightLabels, rightCells)
-			])
-		]),
-		leftCells: leftCells,
-		rightCells: rightCells
-	};
-}
-
-function updateDiagnosticsState(diag, data) {
-	var hw = data.hw || {};
-	var ploam = data.ploam || {};
-	var telem = data.telemetry || {};
-	var crypto = data.crypto || {};
-	var dev = data.device || {};
-	var cfg = data.config || {};
-
-	var leftVals = [
-		'%s (%s)'.format(txt(dev.name, 'xpon0'), txt(dev.netdev)),
-		txt(cfg.serial),
-		txt(hw.superframe),
-		'%s / %s'.format(txt(ploam.onu_id != null ? ploam.onu_id : hw.onu_id), txt(ploam.eqd != null ? ploam.eqd : hw.eqd)),
-		hw.tod_synced ? _('Synced (%s.%ss)').format(txt(hw.tod_sec), txt(hw.tod_nsec)) : _('Not synced'),
-		'%s / %s'.format(hw.fec_ds ? _('On') : _('Off'), hw.fec_us ? _('On') : _('Off')),
-		'%s / %s'.format(txt(hw.fec_corr_cw, '0'), txt(hw.fec_uncorr_cw, '0')),
-		'%s / %s / %s / %s'.format(txt(hw.bip_errors, '0'), txt(hw.rx_crc_errors, '0'), txt(hw.rx_hec_errors, '0'), txt(hw.rx_lof, '0'))
-	];
-	var rightVals = [
-		'%s / %s'.format(fmtNum(telem.bosa_temp_c, 2, '°C'), fmtNum(telem.temp_c, 2, '°C')),
-		fmtNum(telem.voltage_v, 3, 'V'),
-		fmtNum(telem.bias_ma, 2, 'mA'),
-		'%s / %s'.format(fmtNum(telem.rx_dbm, 2, 'dBm'), fmtNum(telem.tx_dbm, 2, 'dBm')),
-		'%s / %s'.format(txt(crypto.mode_name), txt(crypto.exchanges, '0')),
-		txt(crypto.switch_superframe, '0'),
-		'%s / %s / %s'.format(txt(ploam.rx_msgs, '0'), txt(ploam.tx_msgs, '0'), txt(ploam.drops, '0')),
-		'%s / %s'.format(txt(hw.rx_frames, '0'), txt(hw.tx_frames, '0'))
-	];
-	for (var i = 0; i < leftVals.length; i++)
-		setText(diag.leftCells[i], leftVals[i]);
-	for (var j = 0; j < rightVals.length; j++)
-		setText(diag.rightCells[j], rightVals[j]);
-}
-
-function createDashboard(data) {
-	var dev = data.device || {};
-	var isIeee = !!dev.is_ieee;
-
-	var actions = [
-		E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button-negative',
-			'click': function() {
-				confirmAction(
-					_('Re-register PON'),
-					_('Restart the xPON link and re-register with the OLT? Active PON traffic will briefly disconnect.'),
-					_('Re-register PON'),
-					function() { return xpon.reRegister(-1, ''); }
-				);
-			}
-		}, _('Re-register PON'))
-	];
-
-	if (!isIeee) {
-		actions.unshift(E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button-action',
-			'click': function() {
-				confirmAction(
-					_('Reset OMCI MIB'),
-					_('Reset the in-kernel OMCI MIB to baseline and clear OMCI-provisioned rules? The OLT will re-provision services.'),
-					_('Reset MIB'),
-					function() { return xpon.omciMibReset(-1, ''); }
-				);
-			}
-		}, _('Reset MIB')));
-	}
-
-	var headerSubEl = E('div', { 'class': 'xpon-header-sub' }, '');
-	var actCard = createActivationCardState(isIeee);
-	var rxCard = createOpticalCardState(OPTICAL_LIMITS.rx, false);
-	var txCard = createOpticalCardState(OPTICAL_LIMITS.tx, true);
-	var kpiRow = createKpiRowState();
+function createDevicePanel(devMeta, initialData, refreshFn) {
+	var linkSlot = E('div');
 	var chartSlot = E('div');
 	var provSlot = E('div');
 	var svcSlot = E('div');
-	var diagState = createDiagnosticsState();
+	var actionSlot = E('div', { 'class': 'right', 'style': 'margin-bottom:10px' });
 
-	var root = E('div', {}, [
-		E('div', { 'class': 'xpon-header' }, [
-			E('div', {}, [
-				E('h2', { 'style': 'margin:0' }, _('xPON Status')),
-				headerSubEl
-			]),
-			E('div', { 'class': 'xpon-actions' }, actions)
-		]),
-		E('div', { 'class': 'xpon-grid-3' }, [ actCard.el, rxCard.el, txCard.el ]),
-		kpiRow.el,
-		chartSlot,
-		provSlot,
-		svcSlot,
-		diagState.el
-	]);
-
-	return {
-		isIeee: isIeee,
-		el: root,
-		headerSubEl: headerSubEl,
-		actCard: actCard,
-		rxCard: rxCard,
-		txCard: txCard,
-		kpiRow: kpiRow,
-		chartSlot: chartSlot,
-		provSlot: provSlot,
-		svcSlot: svcSlot,
-		diagState: diagState,
+	var state = {
+		devId: devMeta.dev_id,
+		netdev: devMeta.netdev || '',
+		lastData: initialData,
 		lastChartSig: null,
 		lastProvSig: null,
-		lastSvcSig: null
+		lastSvcSig: null,
+		lastIsIeee: null,
+		el: E('div', {}, [ actionSlot, linkSlot, chartSlot, provSlot, svcSlot ])
 	};
-}
 
-function updateDashboard(state, data) {
-	var dev = data.device || {};
-	var telem = data.telemetry || {};
-	var wl = wavelengths(dev.tech);
+	function paint(data) {
+		state.lastData = data;
+		if (!data || data.error) {
+			dom.content(linkSlot, E('div', { 'class': 'alert-message warning' },
+				data?.error || _('Unable to read xPON status from xpon.agent.')));
+			dom.content(chartSlot, '');
+			dom.content(provSlot, '');
+			dom.content(svcSlot, '');
+			return;
+		}
 
-	setText(state.headerSubEl, _('%s · Interface: %s · Live readings refreshed every %ds').format(
-		txt(dev.label || dev.tech_label, 'xPON'),
-		txt(dev.netdev, 'xpon0'),
-		POLL_INTERVAL));
+		var dev = data.device || {};
+		var isIeee = !!dev.is_ieee;
 
-	updateActivationCardState(state.actCard, data);
-	updateOpticalCardState(state.rxCard, wl.rx, telem.rx_dbm, null);
-	updateOpticalCardState(state.txCard, wl.tx, telem.tx_dbm, telem);
-	updateKpiRowState(state.kpiRow, data);
-	updateDiagnosticsState(state.diagState, data);
+		if (state.lastIsIeee !== isIeee) {
+			state.lastIsIeee = isIeee;
+			var btns = [];
+			if (!isIeee) {
+				btns.push(E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button-action',
+					'style': 'margin-right:6px',
+					'click': function() {
+						confirmAction(
+							_('Reset OMCI MIB'),
+							_('Reset the in-kernel OMCI MIB to baseline and clear OMCI-provisioned rules? The OLT will re-provision services.'),
+							_('Reset MIB'),
+							function() { return xpon.omciMibReset(state.devId, state.netdev); },
+							refreshFn
+						);
+					}
+				}, _('Reset MIB')));
+			}
+			btns.push(E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button-negative',
+				'click': function() {
+					confirmAction(
+						_('Re-register PON'),
+						_('Restart the xPON link and re-register with the OLT? Active PON traffic will briefly disconnect.'),
+						_('Re-register PON'),
+						function() { return xpon.reRegister(state.devId, state.netdev); },
+						refreshFn
+					);
+				}
+			}, _('Re-register PON')));
+			dom.content(actionSlot, btns);
+		}
 
-	/* Only rebuild chart SVG when history points or legend visibility change */
-	var hist = data.telemetry_history || [];
-	var lastPt = hist.length ? hist[hist.length - 1] : null;
-	var chartSig = hist.length + ':' + (lastPt ? lastPt.ts : 0) + ':' +
-		(chartVisible.rx ? 1 : 0) + (chartVisible.tx ? 1 : 0) + (chartVisible.temp ? 1 : 0);
-	if (chartSig !== state.lastChartSig) {
-		state.lastChartSig = chartSig;
-		dom.content(state.chartSlot, renderTelemetryChart(data));
+		dom.content(linkSlot, renderLinkAndHardwareTable(data));
+
+		var hist = data.telemetry_history || [];
+		var lastPt = hist.length ? hist[hist.length - 1] : null;
+		var chartSig = hist.length + ':' + (lastPt ? lastPt.ts : 0) + ':' +
+			(chartVisible.rx ? 1 : 0) + (chartVisible.tx ? 1 : 0) + (chartVisible.temp ? 1 : 0);
+		if (chartSig !== state.lastChartSig) {
+			state.lastChartSig = chartSig;
+			dom.content(chartSlot, renderTelemetryChart(data, function() {
+				state.lastChartSig = null;
+				paint(state.lastData);
+			}));
+		}
+
+		var provSig = JSON.stringify([ data.vlans, data.gems, data.tconts, data.links ]);
+		if (provSig !== state.lastProvSig) {
+			state.lastProvSig = provSig;
+			dom.content(provSlot, renderProvisioningSection(data));
+		}
+
+		var svcSig = JSON.stringify(data.omci_services || {});
+		if (svcSig !== state.lastSvcSig) {
+			state.lastSvcSig = svcSig;
+			dom.content(svcSlot, renderServicesSection(data));
+		}
 	}
 
-	/* Only rebuild provisioning / services sections when their payloads actually change */
-	var provSig = JSON.stringify([ data.vlans, data.gems, data.tconts, data.links ]);
-	if (provSig !== state.lastProvSig) {
-		state.lastProvSig = provSig;
-		dom.content(state.provSlot, renderProvisioningSection(data));
-	}
-
-	var svcSig = JSON.stringify(data.omci_services || {});
-	if (svcSig !== state.lastSvcSig) {
-		state.lastSvcSig = svcSig;
-		dom.content(state.svcSlot, renderServicesSection(data));
-	}
-}
-
-function loadOverview() {
-	return xpon.overview(-1, '').catch(function(err) {
-		return { error: err?.message || String(err) };
-	});
-}
-
-function updateView(data) {
-	lastData = data;
-	var root = document.getElementById('xpon-status-root');
-	if (!root)
-		return;
-
-	if (!data || data.error) {
-		dash = null;
-		dom.content(root, E('div', { 'class': 'alert-message warning' },
-			data?.error || _('Unable to read xPON status from xpon.agent.')));
-		return;
-	}
-
-	var isIeee = !!(data.device && data.device.is_ieee);
-	if (!dash || dash.isIeee !== isIeee || !root.contains(dash.el)) {
-		dash = createDashboard(data);
-		dom.content(root, dash.el);
-	}
-	updateDashboard(dash, data);
+	state.paint = paint;
+	paint(initialData);
+	return state;
 }
 
 return view.extend({
-	load: loadOverview,
+	load: function() {
+		return xpon.devices().then(function(devs) {
+			var list = Array.isArray(devs) ? devs : [];
+			if (!list.length)
+				return { devices: [], overviews: {} };
+			return Promise.all(list.map(function(d) {
+				return xpon.overview(d.dev_id, d.netdev || '').catch(function(err) {
+					return { error: err?.message || String(err) };
+				});
+			})).then(function(ovs) {
+				var byId = {};
+				list.forEach(function(d, idx) {
+					byId[d.dev_id] = ovs[idx];
+				});
+				return { devices: list, overviews: byId };
+			});
+		}).catch(function(err) {
+			return { error: err?.message || String(err), devices: [], overviews: {} };
+		});
+	},
 
-	render: function(data) {
-		injectStyle();
-		lastData = data;
-		dash = null;
+	render: function(initial) {
+		var devices = (initial && initial.devices) || [];
+		var overviews = (initial && initial.overviews) || {};
+		var panels = {};
 
-		var root = E('div', { id: 'xpon-status-root' });
-		if (!data || data.error) {
-			root.appendChild(E('div', { 'class': 'alert-message warning' },
-				data?.error || _('Unable to read xPON status from xpon.agent.')));
-		} else {
-			dash = createDashboard(data);
-			updateDashboard(dash, data);
-			root.appendChild(dash.el);
+		if (initial && initial.error) {
+			return E('div', { id: 'xpon-status-root' }, [
+				E('h2', {}, _('xPON Status')),
+				E('div', { 'class': 'alert-message warning' }, initial.error)
+			]);
 		}
 
-		poll.add(function() {
-			return loadOverview().then(updateView);
-		}, POLL_INTERVAL);
+		if (!devices.length) {
+			return E('div', { id: 'xpon-status-root' }, [
+				E('h2', {}, _('xPON Status')),
+				E('div', { 'class': 'alert-message notice' }, _('No xPON devices registered in the kernel.'))
+			]);
+		}
 
-		return root;
+		function refreshDevice(dev) {
+			return xpon.overview(dev.dev_id, dev.netdev || '').then(function(ov) {
+				if (panels[dev.dev_id])
+					panels[dev.dev_id].paint(ov);
+			}).catch(function(err) {
+				if (panels[dev.dev_id])
+					panels[dev.dev_id].paint({ error: err?.message || String(err) });
+			});
+		}
+
+		function refreshAll() {
+			return Promise.all(devices.map(refreshDevice));
+		}
+
+		var body;
+		if (devices.length === 1) {
+			var d0 = devices[0];
+			var p0 = createDevicePanel(d0, overviews[d0.dev_id], function() { return refreshDevice(d0); });
+			panels[d0.dev_id] = p0;
+			body = p0.el;
+		} else {
+			var tabGroup = E('div', {}, devices.map(function(d) {
+				var p = createDevicePanel(d, overviews[d.dev_id], function() { return refreshDevice(d); });
+				panels[d.dev_id] = p;
+				var title = d.netdev ? '%s (%s)'.format(d.name || ('xpon' + d.dev_id), d.netdev) : (d.name || ('xpon' + d.dev_id));
+				return E('div', { 'data-tab': 'dev_' + d.dev_id, 'data-tab-title': title }, [ p.el ]);
+			}));
+			ui.tabs.initTabGroup(tabGroup.childNodes);
+			body = tabGroup;
+		}
+
+		poll.add(refreshAll, POLL_INTERVAL);
+
+		return E('div', { id: 'xpon-status-root' }, [
+			E('h2', {}, _('xPON Status')),
+			body
+		]);
 	},
 
 	handleSaveApply: null,

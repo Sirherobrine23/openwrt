@@ -4,10 +4,41 @@
 'require uci';
 'require ui';
 'require dom';
-'require poll';
 'require xpon.rpc as xpon';
 
-var POLL_INTERVAL = 5;
+/** @typedef {object} device
+ * @property {number} dev_id
+ * @property {number} ifindex
+ * @property {string} netdev
+ * @property {string} name
+ * @property {number} tech
+ * @property {number} rx_rate_mbps
+ * @property {number} tx_rate_mbps
+ * @property {number} mode_flags
+ * @property {number} capabilities
+ * @property {number} max_tconts
+ * @property {number} max_gems
+ * @property {number} max_links
+ * @property {number} max_endpoints
+ * @property {number} max_queues
+ * @property {number} max_report_sets
+ * @property {number} uni_count
+ * @property {number} onu_type
+ * @property {object[]} available_modes
+ * @property {number} available_modes.tech
+ * @property {number} available_modes.rx_rate_mbps
+ * @property {number} available_modes.tx_rate_mbps
+ * @property {number} available_modes.flags
+ * @property {"unspec"|"gpon"|"epon"|"xgpon"|"xgspon"|"xepon"|"ngpon2"|"25gspon"|"50gpon"|"25gepon"|"50gepon"|null} available_modes.tech_name
+ * @property {"Unspecified"|"GPON"|"EPON"|"XG-PON"|"XGS-PON"|"10G-EPON"|"NG-PON2"|"25GS-PON"|"50G-PON"|"25G-EPON"|"50G-EPON"|null} available_modes.tech_label
+ * @property {boolean} available_modes.is_ieee
+ * @property {string} available_modes.label
+ * @property {"unspec"|"gpon"|"epon"|"xgpon"|"xgspon"|"xepon"|"ngpon2"|"25gspon"|"50gpon"|"25gepon"|"50gepon"|null} tech_name
+ * @property {"Unspecified"|"GPON"|"EPON"|"XG-PON"|"XGS-PON"|"10G-EPON"|"NG-PON2"|"25GS-PON"|"50G-PON"|"25G-EPON"|"50G-EPON"|null} tech_label
+ * @property {boolean} is_ieee
+ * @property {string} label
+ * @property {string} onu_type_name
+ */
 
 function txt(v, fb) {
 	return (v == null || v === '') ? (fb != null ? fb : '-') : String(v);
@@ -94,28 +125,29 @@ function notifyErr(op, err) {
 	ui.addNotification(null, E('p', {}, _('%s failed: %s').format(op, err?.message || err)), 'error');
 }
 
-function injectStyle() {
-	if (document.getElementById('xpon-net-style'))
-		return;
-	document.head.appendChild(E('style', { id: 'xpon-net-style' }, [
-		'.xpon-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px}',
-		'.xpon-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
-		'.xpon-mono{font-family:monospace;font-size:12px;overflow-wrap:anywhere}',
-		'.xpon-stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:0 0 14px}',
-		'.xpon-box{border:1px solid var(--border-color-medium,#d4d4d4);border-radius:6px;padding:12px 14px;background:var(--background-color-high,#fff)}',
-		'.xpon-box h3,.xpon-box h4{margin:0 0 8px}',
-		'.xpon-report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:8px 0 10px}',
-		'.xpon-report-grid label{display:block;font-size:12px;opacity:.78;margin-bottom:3px}'
-	].join('')));
-}
-
 function kvTable(rows) {
 	return E('table', { 'class': 'table' }, rows.map(function(r) {
 		return E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td left', 'width': '44%', 'style': 'font-weight:600' }, r[0]),
+			E('td', { 'class': 'td left', 'width': '33%' }, r[0]),
 			E('td', { 'class': 'td left' }, txt(r[1]))
 		]);
 	}));
+}
+
+function devLabel(d) {
+	if (!d)
+		return 'xpon0';
+	var name = d.name || ('xpon' + d.dev_id);
+	return d.netdev ? '%s (%s)'.format(name, d.netdev) : name;
+}
+
+function matchDeviceForSection(sectionId, devices) {
+	for (var i = 0; i < devices.length; i++) {
+		var d = devices[i];
+		if (d.name === sectionId || d.netdev === sectionId || ('xpon' + d.dev_id) === sectionId)
+			return d;
+	}
+	return devices[0] || { dev_id: -1, netdev: '', name: sectionId };
 }
 
 return view.extend({
@@ -125,49 +157,65 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('xpon'),
-			xpon.overview(-1, '').catch(function(e) { return { error: e?.message || String(e) }; }),
-			xpon.configList(-1, '').catch(function() { return { config: {}, details: [] }; }),
-			xpon.omciMibList(-1, '').catch(function() { return []; })
-		]);
+			xpon.devices().catch(function() { return []; })
+		]).then(function(res) {
+			var devs = Array.isArray(res[1]) ? res[1] : [];
+			var first = devs[0];
+			return Promise.all([
+				Promise.resolve(devs),
+				first ? xpon.overview(first.dev_id, first.netdev || '').catch(function() { return {}; }) : Promise.resolve({}),
+				first ? xpon.omciMibList(first.dev_id, first.netdev || '').catch(function() { return []; }) : Promise.resolve([])
+			]);
+		});
 	},
 
-	buildConfigMap: function (overview) {
-		/**
-		 * @type {{ dev_id: number; ifindex: number; netdev: string; name: string; tech: number; rx_rate_mbps: number; tx_rate_mbps: number; mode_flags: number; capabilities: number; max_tconts: number; max_gems: number; max_links: number; max_endpoints: number; max_queues: number; max_report_sets: number; uni_count: number; onu_type: 1|2|3|4|5|6; tech_name: string; tech_label: string; is_ieee: boolean; label: string; onu_type_name: "sfu"|"hgu"|"mdu"|"sbu"|"mtu"|"cbu"|"other"; available_modes: { tech: number; rx_rate_mbps: number; tx_rate_mbps: number; flags: number; tech_name: string; tech_label: string; is_ieee: boolean; label: string } []}}
-		 */
-		var dev = (overview && overview.device) || {};
-		var availModes = dev.available_modes || [];
-
+	/**
+	 * @param {device[]} devices 
+	 * @returns any
+	 */
+	buildConfigMap: function(devices) {
 		var m = new form.Map('xpon', null,
 			_('Persistent settings applied automatically to the unified Linux xPON kernel stack on Save & Apply. Empty identity fields keep the kernel, Device Tree, or NVMEM defaults.'));
-		var s = m.section(form.NamedSection, 'main', 'agent');
-		s.anonymous = true;
+
+		var s = m.section(form.GridSection, 'pon-device', _('PON Devices'));
+		s.anonymous = false;
 		s.addremove = false;
-		s.tab('general', _('Device & Mode'));
+		s.nodescriptions = true;
+		s.modaltitle = function(section_id) {
+			var d = matchDeviceForSection(section_id, devices);
+			return _('PON Device — %s').format(devLabel(d));
+		};
+
+		s.tab('general', _('General'));
 		s.tab('identity', _('ONU Identity'));
 		s.tab('interop', _('Interoperability & Control'));
 
 		var o;
 
-		/* Tab: Device & Mode */
-		o = s.taboption('general', form.Value, 'netdev', _('PON network interface'));
-		o.placeholder = dev.netdev || _('Auto select single xPON device');
-		o.description = _('Leave empty to auto-select the active xPON device.');
+		/* Summary column: Interface / Active kernel mode */
+		o = s.option(form.DummyValue, '_iface', _('Interface'));
+		o.modalonly = false;
+		o.textvalue = function(section_id) {
+			var d = matchDeviceForSection(section_id, devices);
+			return d.netdev ? '%s (%s)'.format(d.netdev, d.label || d.tech_label || '-') : txt(d.label || d.tech_label);
+		};
 
-		o = s.taboption('general', form.Value, 'device', _('xPON device ID'));
-		o.datatype = 'uinteger';
-		o.default = '0';
-
+		/* Tab: General */
 		o = s.taboption('general', form.ListValue, 'mode', _('PON mode'));
 		o.value('', _('Keep kernel default'));
-		if (availModes.length) {
-			availModes.forEach(function(am) {
+		var seenModes = {};
+		devices.forEach(function(d) {
+			(d.available_modes || []).forEach(function(am) {
 				var key = am.tech_name;
 				if (am.rx_rate_mbps && am.tx_rate_mbps)
-					key = am.tech_name + ':' + am.rx_rate_mbps + '/' + am.tx_rate_mbps;
-				o.value(key, am.label || key);
+					key = am.tech_name.toUpperCase() + ':' + am.rx_rate_mbps + '/' + am.tx_rate_mbps;
+				if (!seenModes[key]) {
+					seenModes[key] = true;
+					o.value(am.tech_name, am.label || key);
+				}
 			});
-		} else {
+		});
+		if (!Object.keys(seenModes).length) {
 			[ ['gpon', 'GPON (2488/1244 Mbps)'], ['xgspon', 'XGS-PON (9953/9953 Mbps)'],
 			  ['xgpon', 'XG-PON (9953/2488 Mbps)'], ['epon', 'EPON (1250/1250 Mbps)'],
 			  ['xepon', '10G-EPON (10312/10312 Mbps)'] ].forEach(function(v) {
@@ -176,55 +224,74 @@ return view.extend({
 		}
 		o.description = _('Switching PON mode restarts the PHY, optical frontend, and MAC.');
 
+		const types_omci = ['Other', 'SFU', 'HGU', 'MDU', 'SBU', 'MTU', 'CBU'];
 		o = s.taboption('general', form.ListValue, 'onu_type', _('ONU type'));
 		o.value('', _('Keep kernel value'));
-		[ 'Other', 'SFU', 'HGU', 'MDU', 'SBU', 'MTU', 'CBU' ].forEach(function(name, idx) {
+		types_omci.forEach(function(name, idx) {
 			o.value(String(idx), name);
 		});
+		o.validate = (section_id, value) => {
+			for (const i in types_omci.concat("")) {
+				if (value == String(i) || (types_omci[i]||"").toLowerCase() == (typeof value === "string" ? value.toLowerCase() : String(value))) {
+					return true;
+				}
+			}
+			return false;
+		}
 
 		/* Tab: ONU Identity */
 		o = s.taboption('identity', form.Value, 'serial', _('Serial number'));
 		o.datatype = 'maxlength(16)';
-		o.placeholder = 'TPLG12345678';
+		o.placeholder = 'MTKT12345678';
 		o.description = _('4 ASCII vendor characters + 8 hex digits (12 chars) or 16 hex digits.');
 
 		o = s.taboption('identity', form.Value, 'vendor_id', _('Vendor ID'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(4)';
-		o.placeholder = 'TPLG';
+		o.placeholder = 'MTKT';
 
 		o = s.taboption('identity', form.Value, 'password', _('PLOAM password / SLID'));
+		o.modalonly = true;
 		o.password = true;
 		o.datatype = 'maxlength(20)';
 
-		o = s.taboption('identity', form.Value, 'reg_id', _('XGS-PON Registration ID'));
+		o = s.taboption('identity', form.Value, 'xgs_registration_id', _('XGS-PON Registration ID'));
+		o.modalonly = true;
 		o.password = true;
 		o.datatype = 'maxlength(36)';
 
 		o = s.taboption('identity', form.Value, 'loid', _('LOID'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(24)';
 
 		o = s.taboption('identity', form.Value, 'loid_password', _('LOID password'));
+		o.modalonly = true;
 		o.password = true;
 		o.datatype = 'maxlength(12)';
 
 		o = s.taboption('identity', form.Value, 'equipment_id', _('Equipment ID'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(20)';
 
 		o = s.taboption('identity', form.Value, 'hw_version', _('Hardware version'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(14)';
 
 		o = s.taboption('identity', form.Value, 'sw_version_0', _('Software image 0 version'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(14)';
 
 		o = s.taboption('identity', form.Value, 'sw_version_1', _('Software image 1 version'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(14)';
 
 		o = s.taboption('identity', form.Value, 'omcc_version', _('OMCC version'));
+		o.modalonly = true;
 		o.placeholder = '0xA0';
 		o.description = _('Decimal or hexadecimal byte value (e.g. 0x80, 0xA0, 0xA1).');
 
 		/* Tab: Interoperability & Control */
-		o = s.taboption('interop', form.ListValue, 'olt_profile', _('OLT interoperability profile'));
+		o = s.taboption('interop', form.ListValue, 'olt_profile', _('OLT profile'));
 		[ ['auto', _('Auto detect from OLT-G')],
 			['generic', _('Generic ITU-T G.988')],
 			['nokia-alcl', _('Nokia / Alcatel-Lucent')],
@@ -238,10 +305,11 @@ return view.extend({
 			['tplink', _('TP-Link')],
 			['zyxel', _('Zyxel')],
 			['unspecified', _('Unspecified')]
-		].forEach(function (v) { o.value(v[0], v[1]); });
+		].forEach(function(v) { o.value(v[0], v[1]); });
 		o.default = 'auto';
 
 		o = s.taboption('interop', form.ListValue, 'olt_profile_force', _('Force OLT profile'));
+		o.modalonly = true;
 		[ ['unspecified', _('Do not force')],
 			['generic', _('Generic')],
 			['nokia-alcl', _('Nokia / Alcatel-Lucent')],
@@ -253,17 +321,15 @@ return view.extend({
 			['bt_pon', _('BT_PON')],
 			['genexis', _('Genexis')],
 			['tplink', _('TP-Link')],
-			['zyxel', _('Zyxel')],
-		].forEach(function (v) { o.value(v[0], v[1]); });
+			['zyxel', _('Zyxel')]
+		].forEach(function(v) { o.value(v[0], v[1]); });
 		o.default = 'unspecified';
 
 		o = s.taboption('interop', form.Value, 'veip_slot', _('VEIP slot'));
+		o.modalonly = true;
 		o.placeholder = 'auto';
 		o.default = 'auto';
 		o.rmempty = false;
-		o.depends({
-			onu_type: dev.onu_type === 2 ? /^(hgu|2|)$/ : /^(hgu|2)$/
-		});
 		o.description = _('HGU Virtual Ethernet Interface Point slot: auto, slot byte (0x00..0x7f), port ID (0x0a01), or Cardholder ID (0x010a).');
 		o.validate = function(section_id, value) {
 			var v = String(value || '').trim().toLowerCase();
@@ -279,24 +345,24 @@ return view.extend({
 			return _('Slot out of range (valid slots: 0x00..0x7f, or auto).');
 		};
 
-		var omci = (overview && overview.omci) || {};
 		o = s.taboption('interop', form.DummyValue, '_veip_scan', _('VEIP MIB scan'));
+		o.modalonly = true;
 		o.rawhtml = false;
-		o.depends({
-			onu_type: dev.onu_type === 2 ? /^(hgu|2|)$/ : /^(hgu|2)$/
-		});
 		o.cfgvalue = function() { return ''; };
 		o.renderWidget = function(section_id) {
+			var d = matchDeviceForSection(section_id, devices);
 			var statusEl = E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:6px' },
-				omci.veip_slot != null
-					? _('Active kernel VEIP: %s (port %s)').format(hex(omci.veip_slot, 2), hex((omci.veip_slot << 8) | 1, 4))
-					: _('Scan live OMCI MIB MEs (47, 78, 130, 171, 5, 6, 329) to detect the OLT VEIP slot.'));
+				_('Scan live OMCI MIB MEs (47, 78, 130, 171, 5, 6, 329) to detect the OLT VEIP slot.'));
 
 			var runScan = function(doApply, ev) {
 				var btn = ev.currentTarget;
 				btn.disabled = true;
 				statusEl.textContent = doApply ? _('Scanning MIB and applying VEIP slot...') : _('Scanning live OMCI MIB...');
-				return xpon.veipScan(-1, '', doApply).then(function(res) {
+				return xpon.veipScan(d.dev_id, d.netdev || '', doApply).then(function(res) {
+					if (res && res.disabled) {
+						statusEl.textContent = res.reason || _('VEIP is only used in HGU mode.');
+						return;
+					}
 					if (!res || !res.detected) {
 						statusEl.textContent = _('No VEIP references found in live MIB (%d objects scanned).').format(res ? (res.mib_count || 0) : 0);
 						return;
@@ -337,58 +403,81 @@ return view.extend({
 		};
 
 		o = s.taboption('interop', form.Flag, 'omci_permissive', _('OMCI permissive mode'));
+		o.modalonly = true;
 		o.default = o.enabled;
 		o.rmempty = false;
 		o.description = _('Allow non-datapath interoperability fallbacks for OLT quirks.');
 
 		o = s.taboption('interop', form.Flag, 'omci_fake', _('Fake unsupported OMCI responses'));
+		o.modalonly = true;
 		o.default = o.disabled;
 		o.rmempty = false;
 		o.description = _('Return OK with a kernel warning for unsupported non-datapath MEs. Datapath and core MEs are never faked.');
 
 		o = s.taboption('interop', form.Flag, 'dying_gasp', _('Dying gasp'));
+		o.modalonly = true;
 		o.default = o.enabled;
 		o.rmempty = false;
 
 		o = s.taboption('interop', form.Flag, 'olt_reboot', _('Allow OLT-requested reboot'));
+		o.modalonly = true;
 		o.default = o.disabled;
 		o.rmempty = false;
 
 		o = s.taboption('interop', form.Flag, 'ctc_extension', _('CTC extensions'));
+		o.modalonly = true;
 		o.default = o.disabled;
 		o.rmempty = false;
 		o.description = _('Enable China Telecom (CTC) vendor extension MEs and OAM behavior.');
 
-		var svcSec = m.section(form.NamedSection, 'services', 'services', _('OMCI Service Sync (Opt-in)'),
-			_('Optionally synchronize OLT-provisioned OMCI services (IP Host WAN, IPTV Multicast, TR-069 CWMP) into OpenWrt UCI configs. All options are disabled by default.'));
+		/* Per-device OMCI Service Sync table */
+		var svcSec = m.section(form.TableSection, 'services', _('OMCI Service Sync (Opt-in)'),
+			_('Optionally synchronize OLT-provisioned OMCI services (IP Host WAN, IPTV Multicast, TR-069 CWMP) into OpenWrt UCI configs.'));
+		svcSec.anonymous = true;
 		svcSec.addremove = false;
 
-		o = svcSec.option(form.Flag, 'sync_ip_host', _('Sync IP Host / Management WAN (ME 134)'));
+		o = svcSec.option(form.DummyValue, 'device', _('PON Device'));
+		o.cfgvalue = function(section_id) {
+			return uci.get('xpon', section_id, 'device') || section_id;
+		};
+
+		o = svcSec.option(form.Flag, 'sync_ip_host', _('IP Host WAN (ME 134)'));
 		o.default = o.disabled;
 		o.rmempty = false;
 
-		o = svcSec.option(form.Flag, 'sync_iptv', _('Sync IPTV / Multicast (ME 309 / 310)'));
+		o = svcSec.option(form.Flag, 'sync_iptv', _('IPTV / Multicast (ME 309 / 310)'));
 		o.default = o.disabled;
 		o.rmempty = false;
 
-		o = svcSec.option(form.Flag, 'sync_tr069', _('Sync TR-069 / CWMP (ME 340)'));
+		o = svcSec.option(form.Flag, 'sync_tr069', _('TR-069 / CWMP (ME 340)'));
 		o.default = o.disabled;
 		o.rmempty = false;
-		o.description = _('Updates /etc/config/cwmp when icwmp/easycwmp is installed.');
 
 		return m;
 	},
 
-	buildEponMap: function(overview) {
-		var dev = (overview && overview.device) || {};
+	/**
+	 * @param {device[]} devices 
+	 * @returns any
+	 */
+	buildEponMap: function(devices) {
 		var m = new form.Map('xpon', null,
 			_('Configure EPON local registration links. The OLT assigns wire LLIDs; MPCP and OAM processing run in the kernel.'));
-		var s = m.section(form.TypedSection, 'link', _('Configured Local Links'));
+		var s = m.section(form.TableSection, 'epon-link', _('Configured Local Links'));
 		s.anonymous = true;
 		s.addremove = true;
 
-		var o = s.option(form.Value, 'id', _('Local link ID'));
-		o.datatype = dev.max_links ? 'range(1,%d)'.format(dev.max_links) : 'min(1)';
+		var o = s.option(form.ListValue, 'device', _('PON Device'));
+		devices.forEach(function(d) {
+			var name = d.name || ('xpon' + d.dev_id);
+			o.value(name, devLabel(d));
+		});
+		if (!devices.length)
+			o.value('xpon0', 'xpon0');
+		o.rmempty = false;
+
+		o = s.option(form.Value, 'id', _('Local link ID'));
+		o.datatype = 'min(1)';
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'enabled', _('Enable registration'));
@@ -398,40 +487,22 @@ return view.extend({
 		return m;
 	},
 
-	renderKernelConfigTable: function(cfgList) {
-		var details = (cfgList && cfgList.details) || [];
-		var rows = [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Key')),
-				E('th', { 'class': 'th' }, _('Active Value')),
-				E('th', { 'class': 'th' }, _('Source'))
-			])
-		];
-		details.forEach(function(item) {
-			var displayVal = item.secret ? (item.value ? '••••••••' : '-') :
-				(item.profile_name || item.onu_type_name || item.owner_name || txt(item.value));
-			rows.push(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td xpon-mono' }, txt(item.name || item.key)),
-				E('td', { 'class': 'td' }, displayVal),
-				E('td', { 'class': 'td' }, txt(item.source_name))
-			]));
-		});
-		if (rows.length === 1)
-			rows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 3 }, _('No kernel configuration reported.')) ]));
-
-		return E('div', { 'class': 'cbi-section xpon-box', 'style': 'margin-top:16px' }, [
-			E('h3', {}, _('Active Kernel Configuration')),
-			E('table', { 'class': 'table' }, rows)
-		]);
-	},
-
-	renderOmciTab: function(initialOverview, initialMib) {
-		var self = this;
+	/**
+	 * @param {device[]} devices 
+	 * @returns any
+	 */
+	renderOmciTab: function(devices, initialOverview, initialMib) {
 		var omciRuntimeBox = E('div');
 		var mibTableBox = E('div');
-		var mibCountEl = E('span', { 'style': 'opacity:.75;font-size:12px' });
+		var mibCountEl = E('span', { 'style': 'opacity:.75;font-size:12px;margin-left:8px' });
 
-		var catFilter = E('select', { 'class': 'cbi-input-select' }, [
+		var selectedDev = devices[0] || { dev_id: -1, netdev: '', name: 'xpon0' };
+		var devSelect = E('select', { 'class': 'cbi-input-select', 'style': devices.length > 1 ? 'margin-right:8px' : 'display:none' },
+			devices.map(function(d) {
+				return E('option', { 'value': String(d.dev_id) }, devLabel(d));
+			}));
+
+		var catFilter = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:6px' }, [
 			E('option', { 'value': 'all' }, _('All categories')),
 			E('option', { 'value': 'equipment' }, _('Equipment & Management')),
 			E('option', { 'value': 'gpon' }, _('GPON / ANI')),
@@ -451,8 +522,8 @@ return view.extend({
 
 		function reloadOmci() {
 			return Promise.all([
-				xpon.overview(-1, '').catch(function() { return currentOverview; }),
-				xpon.omciMibList(-1, '').catch(function() { return currentMib; })
+				xpon.overview(selectedDev.dev_id, selectedDev.netdev || '').catch(function() { return currentOverview; }),
+				xpon.omciMibList(selectedDev.dev_id, selectedDev.netdev || '').catch(function() { return currentMib; })
 			]).then(function(res) {
 				currentOverview = res[0] || {};
 				currentMib = res[1] || [];
@@ -460,6 +531,17 @@ return view.extend({
 				paintMib();
 			});
 		}
+
+		devSelect.addEventListener('change', function() {
+			var id = Number(devSelect.value);
+			for (var i = 0; i < devices.length; i++) {
+				if (devices[i].dev_id === id) {
+					selectedDev = devices[i];
+					break;
+				}
+			}
+			reloadOmci();
+		});
 
 		function showMibEditor(obj) {
 			var creating = !obj;
@@ -479,7 +561,7 @@ return view.extend({
 				'placeholder': '0x8000'
 			});
 			var dataNode = E('textarea', {
-				'class': 'cbi-input-text xpon-mono', 'rows': 5, 'style': 'width:100%',
+				'class': 'cbi-input-text', 'rows': 5, 'style': 'width:100%;font-family:monospace',
 				'placeholder': _('Hexadecimal attribute bytes (up to 256 bytes)')
 			}, creating ? '' : (obj.data || ''));
 
@@ -502,7 +584,7 @@ return view.extend({
 								ui.addNotification(null, E('p', {}, _('Invalid class, entity, mask, or hex data.')), 'error');
 								return;
 							}
-							return xpon.omciMibSet(-1, '', cid, eid, mask, raw).then(function() {
+							return xpon.omciMibSet(selectedDev.dev_id, selectedDev.netdev || '', cid, eid, mask, raw).then(function() {
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, _('MIB object saved.')));
 								return reloadOmci();
@@ -523,7 +605,7 @@ return view.extend({
 					E('button', {
 						'class': 'btn cbi-button-negative important',
 						'click': function() {
-							return xpon.omciMibDelete(-1, '', obj.class_id, obj.entity_id).then(function() {
+							return xpon.omciMibDelete(selectedDev.dev_id, selectedDev.netdev || '', obj.class_id, obj.entity_id).then(function() {
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, _('MIB object deleted.')));
 								return reloadOmci();
@@ -537,7 +619,7 @@ return view.extend({
 		function showRawOmciModal() {
 			var portNode = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': '0', 'placeholder': '0 (OMCC)' });
 			var pduNode = E('textarea', {
-				'class': 'cbi-input-text xpon-mono', 'rows': 4, 'style': 'width:100%',
+				'class': 'cbi-input-text', 'rows': 4, 'style': 'width:100%;font-family:monospace',
 				'placeholder': _('Raw OMCI PDU in hex (44 bytes baseline or extended)')
 			});
 			ui.showModal(_('Transmit Raw OMCI PDU'), [
@@ -555,7 +637,7 @@ return view.extend({
 								ui.addNotification(null, E('p', {}, _('Invalid port or hex PDU.')), 'error');
 								return;
 							}
-							return xpon.omciRawTx(-1, '', raw, port).then(function() {
+							return xpon.omciRawTx(selectedDev.dev_id, selectedDev.netdev || '', raw, port).then(function() {
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, _('OMCI PDU transmitted.')));
 							}).catch(function(e) { notifyErr(_('OMCI TX'), e); });
@@ -590,7 +672,7 @@ return view.extend({
 			tconts.forEach(function(tc) {
 				tcontRows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td' }, txt(tc.alloc_id)),
-					E('td', { 'class': 'td xpon-mono' }, hex(tc.me_id, 4)),
+					E('td', { 'class': 'td' }, hex(tc.me_id, 4)),
 					E('td', { 'class': 'td' }, txt(tc.hw_slot)),
 					E('td', { 'class': 'td' }, txt(tc.policy)),
 					E('td', { 'class': 'td' }, yesno(tc.hw_active)),
@@ -614,7 +696,7 @@ return view.extend({
 			];
 			rules.forEach(function(r) {
 				ruleRows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td xpon-mono' }, hex(r.id, 8)),
+					E('td', { 'class': 'td' }, hex(r.id, 8)),
 					E('td', { 'class': 'td' }, txt(r.origin_name)),
 					E('td', { 'class': 'td' }, txt(r.dir_name)),
 					E('td', { 'class': 'td' }, txt(r.wire_id)),
@@ -628,11 +710,13 @@ return view.extend({
 				ruleRows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 8 }, _('No datapath offload rules installed.')) ]));
 
 			dom.content(omciRuntimeBox, E('div', {}, [
-				E('div', { 'class': 'xpon-toolbar' }, [
-					E('h3', { 'style': 'margin:0' }, _('OMCI Runtime Engine')),
-					E('div', { 'class': 'xpon-filters' }, [
+				E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('OMCI Runtime Engine')),
+					E('div', { 'class': 'right', 'style': 'margin-bottom:8px' }, [
 						E('button', { 'type': 'button', 'class': 'btn', 'click': reloadOmci }, _('Refresh')),
+						' ',
 						E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': showRawOmciModal }, _('Send Raw PDU')),
+						' ',
 						E('button', {
 							'type': 'button', 'class': 'btn cbi-button-negative',
 							'click': function() {
@@ -645,7 +729,7 @@ return view.extend({
 											'class': 'btn cbi-button-negative important',
 											'click': function() {
 												ui.hideModal();
-												return xpon.omciMibReset(-1, '').then(function() {
+												return xpon.omciMibReset(selectedDev.dev_id, selectedDev.netdev || '').then(function() {
 													ui.addNotification(null, E('p', {}, _('OMCI MIB reset completed.')));
 													return reloadOmci();
 												}).catch(function(e) { notifyErr(_('MIB reset'), e); });
@@ -655,38 +739,26 @@ return view.extend({
 								]);
 							}
 						}, _('Reset MIB'))
-					])
-				]),
-				E('div', { 'class': 'xpon-stat-grid' }, [
-					E('div', { 'class': 'xpon-box' }, [
-						E('h4', {}, _('Channel & Interoperability')),
-						kvTable([
-							[ _('Control Owner'), txt(omci.owner_name) ],
-							[ _('Channel Up / Operational'), '%s / %s'.format(yesno(omci.channel_up), yesno(omci.operational)) ],
-							[ _('ONU-ID / OMCC GEM'), '%s / %s'.format(txt(omci.onu_id), txt(omci.omcc_gem_port)) ],
-							[ _('Effective OLT Profile'), txt(omci.olt_profile_name) ],
-							[ _('Active Quirks'), (omci.olt_quirk_names || []).join(', ') || _('None') ],
-							[ _('OLT Vendor / Equip / Ver'), '%s / %s / %s'.format(txt(omci.olt_vendor_label || omci.olt_vendor), txt(omci.olt_equip_id), txt(omci.olt_version)) ]
-						])
 					]),
-					E('div', { 'class': 'xpon-box' }, [
-						E('h4', {}, _('MIB & Traffic Counters')),
-						kvTable([
-							[ _('MIB Sync / Objects'), '%s / %s'.format(txt(omci.mib_sync, '0'), txt(omci.mib_objects, '0')) ],
-							[ _('RX Packets / Bytes'), '%s / %s'.format(txt(omci.rx_packets, '0'), txt(omci.rx_bytes, '0')) ],
-							[ _('TX Packets / Bytes'), '%s / %s'.format(txt(omci.tx_packets, '0'), txt(omci.tx_bytes, '0')) ],
-							[ _('RX Dropped / TX Errors'), '%s / %s'.format(txt(omci.rx_dropped, '0'), txt(omci.tx_errors, '0')) ],
-							[ _('Responses / Duplicates'), '%s / %s'.format(txt(omci.responses, '0'), txt(omci.duplicates, '0')) ],
-							[ _('Unsupported / Fake OK'), '%s / %s'.format(txt(omci.unsupported, '0'), txt(omci.fake_responses, '0')) ]
-						])
+					kvTable([
+						[ _('Control Owner'), txt(omci.owner_name) ],
+						[ _('Channel Up / Operational'), '%s / %s'.format(yesno(omci.channel_up), yesno(omci.operational)) ],
+						[ _('ONU-ID / OMCC GEM'), '%s / %s'.format(txt(omci.onu_id), txt(omci.omcc_gem_port)) ],
+						[ _('Effective OLT Profile'), txt(omci.olt_profile_name) ],
+						[ _('Active Quirks'), (omci.olt_quirk_names || []).join(', ') || _('None') ],
+						[ _('OLT Vendor / Equip / Ver'), '%s / %s / %s'.format(txt(omci.olt_vendor_label || omci.olt_vendor), txt(omci.olt_equip_id), txt(omci.olt_version)) ],
+						[ _('MIB Sync / Objects'), '%s / %s'.format(txt(omci.mib_sync, '0'), txt(omci.mib_objects, '0')) ],
+						[ _('RX / TX Packets'), '%s / %s'.format(txt(omci.rx_packets, '0'), txt(omci.tx_packets, '0')) ],
+						[ _('RX Dropped / TX Errors'), '%s / %s'.format(txt(omci.rx_dropped, '0'), txt(omci.tx_errors, '0')) ],
+						[ _('Unsupported / Fake OK'), '%s / %s'.format(txt(omci.unsupported, '0'), txt(omci.fake_responses, '0')) ]
 					])
 				]),
-				E('div', { 'class': 'xpon-box', 'style': 'margin-bottom:14px' }, [
-					E('h4', {}, _('T-CONTs')),
+				E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('T-CONTs')),
 					E('table', { 'class': 'table' }, tcontRows)
 				]),
-				E('div', { 'class': 'xpon-box', 'style': 'margin-bottom:14px' }, [
-					E('h4', {}, _('Offload Rules')),
+				E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('Offload Rules')),
 					E('table', { 'class': 'table' }, ruleRows)
 				])
 			]));
@@ -723,17 +795,17 @@ return view.extend({
 					E('th', { 'class': 'th' }, _('Managed Entity')),
 					E('th', { 'class': 'th' }, _('Mask')),
 					E('th', { 'class': 'th' }, _('Attribute Data')),
-					E('th', { 'class': 'th' }, _('Actions'))
+					E('th', { 'class': 'th right' }, _('Actions'))
 				])
 			];
 			filtered.forEach(function(o) {
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td' }, String(o.class_id)),
-					E('td', { 'class': 'td xpon-mono' }, hex(o.entity_id, 4)),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace' }, hex(o.entity_id, 4)),
 					E('td', { 'class': 'td' }, txt(o.name)),
-					E('td', { 'class': 'td xpon-mono' }, hex(o.attr_mask || 0, 4)),
-					E('td', { 'class': 'td xpon-mono' }, o.data || '-'),
-					E('td', { 'class': 'td nowrap' }, [
+					E('td', { 'class': 'td', 'style': 'font-family:monospace' }, hex(o.attr_mask || 0, 4)),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;word-break:break-all' }, o.data || '-'),
+					E('td', { 'class': 'td right nowrap' }, [
 						E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': function() { showMibEditor(o); } }, _('Edit')),
 						' ',
 						E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': function() { showMibDelete(o); } }, _('Delete'))
@@ -753,16 +825,18 @@ return view.extend({
 
 		return {
 			node: E('div', {}, [
+				devices.length > 1 ? E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('PON Device')),
+					E('div', { 'class': 'cbi-value-field' }, [ devSelect ])
+				]) : '',
 				omciRuntimeBox,
-				E('div', { 'class': 'xpon-box' }, [
-					E('div', { 'class': 'xpon-toolbar' }, [
-						E('h3', { 'style': 'margin:0' }, _('OMCI MIB Inspector')),
-						E('div', { 'class': 'xpon-filters' }, [
-							catFilter,
-							searchInput,
-							mibCountEl,
-							E('button', { 'type': 'button', 'class': 'btn cbi-button-add', 'click': function() { showMibEditor(null); } }, _('Create MIB Object'))
-						])
+				E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('OMCI MIB Inspector')),
+					E('div', { 'style': 'margin-bottom:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center' }, [
+						catFilter,
+						searchInput,
+						mibCountEl,
+						E('button', { 'type': 'button', 'class': 'btn cbi-button-add', 'style': 'margin-left:auto', 'click': function() { showMibEditor(null); } }, _('Create MIB Object'))
 					]),
 					mibTableBox
 				])
@@ -771,22 +845,39 @@ return view.extend({
 		};
 	},
 
-	renderEponTab: function(initialOverview, eponFormNode) {
+	renderEponTab: function(devices, initialOverview, eponFormNode) {
 		var runtimeBox = E('div');
-		var reportResult = E('div', { 'class': 'xpon-mono', 'style': 'margin-top:6px' });
+		var reportResult = E('div', { 'style': 'font-family:monospace;margin-top:6px' });
 		var currentOverview = initialOverview || {};
+		var selectedDev = devices[0] || { dev_id: -1, netdev: '', name: 'xpon0' };
+
+		var devSelect = E('select', { 'class': 'cbi-input-select', 'style': devices.length > 1 ? '' : 'display:none' },
+			devices.map(function(d) {
+				return E('option', { 'value': String(d.dev_id) }, devLabel(d));
+			}));
 
 		function reloadEpon() {
-			return xpon.overview(-1, '').then(function(ov) {
+			return xpon.overview(selectedDev.dev_id, selectedDev.netdev || '').then(function(ov) {
 				currentOverview = ov || {};
 				paint();
 			}).catch(function() {});
 		}
 
+		devSelect.addEventListener('change', function() {
+			var id = Number(devSelect.value);
+			for (var i = 0; i < devices.length; i++) {
+				if (devices[i].dev_id === id) {
+					selectedDev = devices[i];
+					break;
+				}
+			}
+			reloadEpon();
+		});
+
 		function showRawOamModal() {
 			var linkNode = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': '1' });
 			var frameNode = E('textarea', {
-				'class': 'cbi-input-text xpon-mono', 'rows': 4, 'style': 'width:100%',
+				'class': 'cbi-input-text', 'rows': 4, 'style': 'width:100%;font-family:monospace',
 				'placeholder': _('Raw IEEE 802.3ah OAM frame in hex')
 			});
 			ui.showModal(_('Transmit Raw OAM Frame'), [
@@ -804,7 +895,7 @@ return view.extend({
 								ui.addNotification(null, E('p', {}, _('Invalid link ID or hex frame.')), 'error');
 								return;
 							}
-							return xpon.oamRawTx(-1, '', raw, lid).then(function() {
+							return xpon.oamRawTx(selectedDev.dev_id, selectedDev.netdev || '', raw, lid).then(function() {
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, _('OAM frame transmitted.')));
 							}).catch(function(e) { notifyErr(_('OAM TX'), e); });
@@ -820,7 +911,7 @@ return view.extend({
 			var links = currentOverview.links || [];
 
 			if (!dev.is_ieee) {
-				dom.content(runtimeBox, E('div', { 'class': 'alert-message notice', 'style': 'margin-bottom:14px' },
+				dom.content(runtimeBox, E('div', { 'class': 'alert-message notice' },
 					_('Current PON mode is %s (ITU-T). Switch PON mode to EPON or 10G-EPON in Configuration to activate EPON/OAM runtime links.').format(txt(dev.tech_label))));
 				return;
 			}
@@ -834,24 +925,24 @@ return view.extend({
 					E('th', { 'class': 'th' }, _('Admin')),
 					E('th', { 'class': 'th' }, _('RTT / Drift')),
 					E('th', { 'class': 'th' }, _('Crypto')),
-					E('th', { 'class': 'th' }, _('Action'))
+					E('th', { 'class': 'th right' }, _('Action'))
 				])
 			];
 			links.forEach(function(l) {
 				lrows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td' }, txt(l.id)),
-					E('td', { 'class': 'td xpon-mono' }, l.link_state === 3 ? hex(l.wire_id, 4) : '-'),
-					E('td', { 'class': 'td xpon-mono' }, txt(l.mac_addr)),
+					E('td', { 'class': 'td' }, l.link_state === 3 ? hex(l.wire_id, 4) : '-'),
+					E('td', { 'class': 'td' }, txt(l.mac_addr)),
 					E('td', { 'class': 'td' }, txt(l.link_state_name)),
 					E('td', { 'class': 'td' }, l.enabled ? _('Enabled') : _('Disabled')),
 					E('td', { 'class': 'td' }, '%s / %s'.format(txt(l.rtt_tq, '0'), txt(l.time_drift, '0'))),
 					E('td', { 'class': 'td' }, txt(l.crypto_state_name, 'off')),
-					E('td', { 'class': 'td' }, [
+					E('td', { 'class': 'td right' }, [
 						E('button', {
 							'type': 'button',
 							'class': 'btn ' + (l.enabled ? 'cbi-button-negative' : 'cbi-button-positive'),
 							'click': function() {
-								return xpon.linkSet(-1, '', l.id, l.enabled ? 0 : 1).then(reloadEpon)
+								return xpon.linkSet(selectedDev.dev_id, selectedDev.netdev || '', l.id, l.enabled ? 0 : 1).then(reloadEpon)
 									.catch(function(e) { notifyErr(_('Link toggle'), e); });
 							}
 						}, l.enabled ? _('Disable') : _('Enable'))
@@ -861,16 +952,14 @@ return view.extend({
 			if (lrows.length === 1)
 				lrows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 8 }, _('No EPON links reported.')) ]));
 
-			dom.content(runtimeBox, E('div', { 'style': 'margin-bottom:14px' }, [
-				E('div', { 'class': 'xpon-toolbar' }, [
-					E('h3', { 'style': 'margin:0' }, _('EPON / OAM Runtime')),
-					E('div', { 'class': 'xpon-filters' }, [
+			dom.content(runtimeBox, E('div', {}, [
+				E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('EPON / OAM Runtime')),
+					E('div', { 'class': 'right', 'style': 'margin-bottom:8px' }, [
 						E('button', { 'type': 'button', 'class': 'btn', 'click': reloadEpon }, _('Refresh')),
+						' ',
 						E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': showRawOamModal }, _('Send Raw OAM'))
-					])
-				]),
-				E('div', { 'class': 'xpon-box', 'style': 'margin-bottom:12px' }, [
-					E('h4', {}, _('OAM Status')),
+					]),
 					kvTable([
 						[ _('Control Owner'), txt(oam.owner_name) ],
 						[ _('Active / Discovery State'), '%s / %s'.format(yesno(oam.active), txt(oam.oam_state_name)) ],
@@ -880,59 +969,70 @@ return view.extend({
 							txt(oam.rx_dropped, '0'), txt(oam.tx_errors, '0')) ]
 					])
 				]),
-				E('div', { 'class': 'xpon-box' }, [
-					E('h4', {}, _('Local Links (LLIDs)')),
+				E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('Local Links (LLIDs)')),
 					E('table', { 'class': 'table' }, lrows)
 				])
 			]));
 		}
 
-		var rLink = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '1', 'min': '1' });
-		var rQueue = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '0', 'min': '0', 'max': '7' });
-		var rSet = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '0', 'min': '0', 'max': '7' });
-		var rSets = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '1', 'min': '1', 'max': '8' });
-		var rThresh = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '0', 'min': '0' });
+		var rLink = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '1', 'min': '1', 'style': 'width:80px' });
+		var rQueue = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '0', 'min': '0', 'max': '7', 'style': 'width:80px' });
+		var rSet = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '0', 'min': '0', 'max': '7', 'style': 'width:80px' });
+		var rSets = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '1', 'min': '1', 'max': '8', 'style': 'width:80px' });
+		var rThresh = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '0', 'min': '0', 'style': 'width:110px' });
 
-		var reportBox = E('div', { 'class': 'xpon-box', 'style': 'margin-top:14px' }, [
-			E('h4', {}, _('MPCP REPORT Thresholds')),
-			E('div', { 'class': 'xpon-report-grid' }, [
-				E('div', {}, [ E('label', {}, _('Link ID')), rLink ]),
-				E('div', {}, [ E('label', {}, _('Queue')), rQueue ]),
-				E('div', {}, [ E('label', {}, _('Report Set')), rSet ]),
-				E('div', {}, [ E('label', {}, _('Total Sets')), rSets ]),
-				E('div', {}, [ E('label', {}, _('Threshold (TQ)')), rThresh ])
-			]),
-			E('div', { 'class': 'xpon-filters' }, [
-				E('button', {
-					'type': 'button', 'class': 'btn',
-					'click': function() {
-						var id = parseUint(rLink.value, 0xffffffff);
-						var q = parseUint(rQueue.value, 255);
-						var st = parseUint(rSet.value, 255);
-						if (id == null || q == null || st == null) return;
-						return xpon.reportGet(-1, '', id, q, st).then(function(rep) {
-							rSets.value = String(rep.sets || 1);
-							rThresh.value = String(rep.threshold_tq || 0);
-							reportResult.textContent = _('Read Link %d Queue %d Set %d/%d -> threshold=%d TQ').format(
-								rep.id, rep.queue, rep.set, rep.sets, rep.threshold_tq);
-						}).catch(function(e) { notifyErr(_('REPORT get'), e); });
-					}
-				}, _('Query Threshold')),
-				E('button', {
-					'type': 'button', 'class': 'btn cbi-button-action',
-					'click': function() {
-						var id = parseUint(rLink.value, 0xffffffff);
-						var q = parseUint(rQueue.value, 255);
-						var st = parseUint(rSet.value, 255);
-						var sts = parseUint(rSets.value, 255);
-						var th = parseUint(rThresh.value, 0xffffffff);
-						if (id == null || q == null || st == null || sts == null || th == null) return;
-						return xpon.reportSet(-1, '', id, q, st, sts, th).then(function() {
-							reportResult.textContent = _('Updated Link %d Queue %d Set %d/%d -> threshold=%d TQ').format(
-								id, q, st, sts, th);
-						}).catch(function(e) { notifyErr(_('REPORT set'), e); });
-					}
-				}, _('Apply Threshold'))
+		var reportBox = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('MPCP REPORT Thresholds')),
+			E('table', { 'class': 'table' }, [
+				E('tr', { 'class': 'tr table-titles' }, [
+					E('th', { 'class': 'th' }, _('Link ID')),
+					E('th', { 'class': 'th' }, _('Queue')),
+					E('th', { 'class': 'th' }, _('Report Set')),
+					E('th', { 'class': 'th' }, _('Total Sets')),
+					E('th', { 'class': 'th' }, _('Threshold (TQ)')),
+					E('th', { 'class': 'th right' }, _('Actions'))
+				]),
+				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td' }, rLink),
+					E('td', { 'class': 'td' }, rQueue),
+					E('td', { 'class': 'td' }, rSet),
+					E('td', { 'class': 'td' }, rSets),
+					E('td', { 'class': 'td' }, rThresh),
+					E('td', { 'class': 'td right nowrap' }, [
+						E('button', {
+							'type': 'button', 'class': 'btn',
+							'click': function() {
+								var id = parseUint(rLink.value, 0xffffffff);
+								var q = parseUint(rQueue.value, 255);
+								var st = parseUint(rSet.value, 255);
+								if (id == null || q == null || st == null) return;
+								return xpon.reportGet(selectedDev.dev_id, selectedDev.netdev || '', id, q, st).then(function(rep) {
+									rSets.value = String(rep.sets || 1);
+									rThresh.value = String(rep.threshold_tq || 0);
+									reportResult.textContent = _('Read Link %d Queue %d Set %d/%d -> threshold=%d TQ').format(
+										rep.id, rep.queue, rep.set, rep.sets, rep.threshold_tq);
+								}).catch(function(e) { notifyErr(_('REPORT get'), e); });
+							}
+						}, _('Query')),
+						' ',
+						E('button', {
+							'type': 'button', 'class': 'btn cbi-button-action',
+							'click': function() {
+								var id = parseUint(rLink.value, 0xffffffff);
+								var q = parseUint(rQueue.value, 255);
+								var st = parseUint(rSet.value, 255);
+								var sts = parseUint(rSets.value, 255);
+								var th = parseUint(rThresh.value, 0xffffffff);
+								if (id == null || q == null || st == null || sts == null || th == null) return;
+								return xpon.reportSet(selectedDev.dev_id, selectedDev.netdev || '', id, q, st, sts, th).then(function() {
+									reportResult.textContent = _('Updated Link %d Queue %d Set %d/%d -> threshold=%d TQ').format(
+										id, q, st, sts, th);
+								}).catch(function(e) { notifyErr(_('REPORT set'), e); });
+							}
+						}, _('Apply'))
+					])
+				])
 			]),
 			reportResult
 		]);
@@ -940,19 +1040,26 @@ return view.extend({
 		paint();
 
 		return {
-			node: E('div', {}, [ runtimeBox, eponFormNode, reportBox ]),
+			node: E('div', {}, [
+				devices.length > 1 ? E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('PON Device')),
+					E('div', { 'class': 'cbi-value-field' }, [ devSelect ])
+				]) : '',
+				runtimeBox,
+				eponFormNode,
+				reportBox
+			]),
 			refresh: reloadEpon
 		};
 	},
 
 	render: function(data) {
-		injectStyle();
+		var devices = data[0] || [];
 		var overview = data[1] || {};
-		var cfgList = data[2] || {};
-		var mibList = data[3] || [];
+		var mibList = data[2] || [];
 
-		this.configMap = this.buildConfigMap(overview);
-		this.eponMap = this.buildEponMap(overview);
+		this.configMap = this.buildConfigMap(devices);
+		this.eponMap = this.buildEponMap(devices);
 
 		var self = this;
 		return Promise.all([
@@ -961,14 +1068,12 @@ return view.extend({
 		]).then(function(rendered) {
 			var configFormNode = rendered[0];
 			var eponFormNode = rendered[1];
-			var kernelCfgBox = E('div', { id: 'xpon-kernel-cfg' }, self.renderKernelConfigTable(cfgList));
-			var omciPanel = self.renderOmciTab(overview, mibList);
-			var eponPanel = self.renderEponTab(overview, eponFormNode);
+			var omciPanel = self.renderOmciTab(devices, overview, mibList);
+			var eponPanel = self.renderEponTab(devices, overview, eponFormNode);
 
 			var tabGroup = E('div', {}, [
 				E('div', { 'data-tab': 'config', 'data-tab-title': _('Configuration') }, [
-					configFormNode,
-					kernelCfgBox
+					configFormNode
 				]),
 				E('div', { 'data-tab': 'omci', 'data-tab-title': _('OMCI') }, [
 					omciPanel.node
@@ -980,20 +1085,11 @@ return view.extend({
 
 			var viewNode = E('div', {}, [
 				E('h2', {}, _('xPON')),
-				E('p', {}, _('Manage xPON configuration, OMCI MIB & provisioning, and EPON links in one place.')),
+				E('p', {}, _('Manage xPON devices, OMCI MIB & provisioning, and EPON links.')),
 				tabGroup
 			]);
 
 			ui.tabs.initTabGroup(tabGroup.childNodes);
-
-			poll.add(function() {
-				return xpon.configList(-1, '').then(function(nextCfg) {
-					var node = document.getElementById('xpon-kernel-cfg');
-					if (node && nextCfg)
-						dom.content(node, self.renderKernelConfigTable(nextCfg));
-				}).catch(function() {});
-			}, POLL_INTERVAL * 2);
-
 			return viewNode;
 		});
 	},

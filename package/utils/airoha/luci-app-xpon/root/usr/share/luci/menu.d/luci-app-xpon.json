@@ -1,28 +1,32 @@
 {
-	"admin/status/xpon": {
-		"title": "xPON",
-		"order": 25,
-		"action": {
-			"type": "view",
-			"path": "status/xpon"
-		},
-		"depends": {
-			"acl": [
-				"luci-app-xpon"
-			]
-		}
-	},
-	"admin/network/xpon": {
-		"title": "xPON",
-		"order": 65,
-		"action": {
-			"type": "view",
-			"path": "network/xpon"
-		},
-		"depends": {
-			"acl": [
-				"luci-app-xpon"
-			]
-		}
-	}
+  "admin/status/xpon": {
+    "title": "xPON",
+    "order": 25,
+    "action": {
+      "type": "view",
+      "path": "status/xpon"
+    },
+    "depends": {
+      "acl": ["luci-app-xpon"],
+      "uci": [
+        { "xpon": { "@pon-device": true } },
+        { "xpon": { "@agent": true } }
+      ]
+    }
+  },
+  "admin/network/xpon": {
+    "title": "xPON",
+    "order": 65,
+    "action": {
+      "type": "view",
+      "path": "network/xpon"
+    },
+    "depends": {
+      "acl": ["luci-app-xpon"],
+      "uci": [
+        { "xpon": { "@pon-device": true } },
+        { "xpon": { "@agent": true } }
+      ]
+    }
+  }
 }

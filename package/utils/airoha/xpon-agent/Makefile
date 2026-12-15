@@ -49,7 +49,7 @@ define Package/xpon-agent/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./files/usr/sbin/xponctl $(1)/usr/sbin/
 	$(INSTALL_DIR) $(1)/usr/share/xpon $(1)/etc/uci-defaults
-	$(INSTALL_CONF) ./files/usr/share/xpon/xpon.config $(1)/usr/share/xpon/
+	$(INSTALL_BIN) ./files/usr/share/xpon/xpon-config-init.uc $(1)/usr/share/xpon/
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	echo /etc/config/xpon > $(1)/lib/upgrade/keep.d/xpon-agent
 	$(INSTALL_BIN) ./files/etc/uci-defaults/90-xpon-config $(1)/etc/uci-defaults/

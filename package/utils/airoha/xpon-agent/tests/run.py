@@ -41,29 +41,26 @@ with tempfile.TemporaryDirectory(prefix="xpon-tests-") as tmp:
         print(f"PASS: CLI {' '.join(argv)}")
 
     config = work / "etc/config"
-    defaults = work / "usr/share/xpon"
     config.mkdir(parents=True)
-    defaults.mkdir(parents=True)
-    (defaults / "xpon.config").write_text("default configuration\n")
-    migrate = (root / "files/etc/uci-defaults/90-xpon-config").read_text()
-    migrate = migrate.replace("/etc/config", str(config))
-    migrate = migrate.replace("/usr/share/xpon", str(defaults))
-    script = work / "migrate.sh"
-    script.write_text(migrate)
-    for name, legacy, current, expected in [
-        ("fresh installation", None, None, "default configuration\n"),
-        ("legacy migration", "serial and credentials\n", None, "serial and credentials\n"),
-        ("existing xPON preservation", "legacy\n", "custom\n", "custom\n"),
-    ]:
-        for file, content in [(config / "omci", legacy), (config / "xpon", current)]:
-            file.unlink(missing_ok=True)
-            if content is not None:
-                file.write_text(content)
-        subprocess.run(["sh", str(script)], check=True)
-        assert (config / "xpon").read_text() == expected, name
-        if legacy is not None:
-            assert (config / "omci").read_text() == legacy, name
-        if current is None:
-            assert os.stat(config / "xpon").st_mode & 0o777 == 0o600, name
-        print(f"PASS: {name}")
+    migrate_script = root / "files/usr/share/xpon/xpon-config-init.uc"
+    env = dict(os.environ, XPON_CONFIG_DIR=str(config))
+
+    # Fresh installation generates pon-device and services sections from kernel devices
+    subprocess.run([args.ucode, "-L", str(root / "tests/mocks"), str(migrate_script)],
+                   env=env, check=True)
+    generated = (config / "xpon").read_text()
+    assert "config pon-device 'xpon0'" in generated, generated
+    assert "config services 'xpon0_services'" in generated, generated
+    assert "option device 'xpon0'" in generated, generated
+    assert "option xgs_registration_id ''" in generated, generated
+    assert os.stat(config / "xpon").st_mode & 0o777 == 0o600
+    print("PASS: fresh installation (generated from kernel devices)")
+
+    # Existing pon-device config is preserved
+    custom = "config pon-device 'xpon0'\n\toption serial 'CUSTOM123456'\n"
+    (config / "xpon").write_text(custom)
+    subprocess.run([args.ucode, "-L", str(root / "tests/mocks"), str(migrate_script)],
+                   env=env, check=True)
+    assert (config / "xpon").read_text() == custom
+    print("PASS: existing pon-device preservation")
 print("All xpon-agent tests passed")
