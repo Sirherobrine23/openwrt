@@ -52,8 +52,10 @@ return baseclass.extend({
 	syncServices: declare('sync_services', [ 'device', 'netdev', 'dry_run', 'sync_ip_host', 'sync_iptv', 'sync_tr069' ], {}),
 	apply: declare('apply', [ 'device', 'netdev' ], {}),
 	diagStatus: declare('diag_status', [], {}),
-	diagControl: declare('diag_control', [ 'action', 'ploam_log', 'omci_log', 'omci_dump', 'dmesg_log', 'mask', 'monitor' ], {}),
+	diagControl: declare('diag_control', [ 'action', 'ploam_log', 'omci_log', 'omci_dump', 'dmesg_log', 'mask', 'monitor', 'omci_dump_max', 'buf_kb' ], {}),
 	diagTrace: declare('diag_trace', [ 'kind' ], {}),
-	diagReport: declare('diag_report', [ 'compact', 'full', 'unmasked' ], {}),
+	diagReport: declare('diag_report', [ 'compact', 'full' ], {}),
+	diagReportUnmasked: declare('diag_report_unmasked', [ 'compact', 'full' ], {}),
+	diagPcap: declare('diag_pcap', [], {}),
 	diagCli: declare('diag_cli', [ 'command' ], {})
 });

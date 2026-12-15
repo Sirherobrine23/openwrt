@@ -1078,6 +1078,7 @@ return view.extend({
 	},
 
 	renderDiagTab: function(initialOverview) {
+		injectStyle();
 		var summaryWrap = E('div', {});
 		var gemsWrap = E('div', { 'style': 'margin-top:10px' });
 		var statusTableWrap = E('div', {});
@@ -1090,8 +1091,8 @@ return view.extend({
 		var pDmesgLog = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox' });
 		var pMask = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox', 'checked': true });
 		var pMonitor = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox' });
-		var pPloamLog = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '0', 'max': '100000', 'value': '500', 'style': 'width:90px' });
-		var pOmciLog = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '0', 'max': '100000', 'value': '2000', 'style': 'width:90px' });
+		var pPloamLog = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '0', 'max': '100000', 'value': '0', 'style': 'width:90px' });
+		var pOmciLog = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '0', 'max': '100000', 'value': '0', 'style': 'width:90px' });
 
 		var cliInput = E('input', {
 			'type': 'text',
@@ -1131,10 +1132,38 @@ return view.extend({
 			return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 		}
 
+		function redactSecrets(val) {
+			var secretKeys = {
+				serial: true, password: true, reg_id: true, loid: true,
+				loid_password: true, pppoe_pass: true, key: true
+			};
+			if (Array.isArray(val))
+				return val.map(redactSecrets);
+			if (val && typeof val === 'object') {
+				var out = {};
+				Object.keys(val).forEach(function(k) {
+					if (secretKeys[k] && val[k] != null && val[k] !== '' && val[k] !== '-')
+						out[k] = '<REDACTED>';
+					else
+						out[k] = redactSecrets(val[k]);
+				});
+				return out;
+			}
+			return val;
+		}
+
+		function b64ToBytes(b64) {
+			var bin = atob(b64 || '');
+			var arr = new Uint8Array(bin.length);
+			for (var i = 0; i < bin.length; i++)
+				arr[i] = bin.charCodeAt(i);
+			return arr;
+		}
+
 		function readParamArgs() {
 			return [
-				parseUint(pPloamLog.value, 100000) ?? 500,
-				parseUint(pOmciLog.value, 100000) ?? 2000,
+				parseUint(pPloamLog.value, 100000) ?? 0,
+				parseUint(pOmciLog.value, 100000) ?? 0,
 				pOmciDump.checked ? 1 : 0,
 				pDmesgLog.checked ? 1 : 0,
 				pMask.checked ? 1 : 0,
@@ -1275,7 +1304,6 @@ return view.extend({
 			var stats = st.stats || {};
 			var monIfs = st.monitor_ifaces || [];
 
-			pMonitor.disabled = loaded;
 			if (loaded) {
 				if (prm.omci_dump != null) pOmciDump.checked = !!prm.omci_dump;
 				if (prm.dmesg_log != null) pDmesgLog.checked = !!prm.dmesg_log;
@@ -1287,21 +1315,25 @@ return view.extend({
 
 			var rows = [
 				[ _('Kernel Tracer (xpon-diag.ko)'),
-				  loaded ? _('Loaded (%s B trace buffer)').format(txt(stats.trace_bytes, '0'))
+				  loaded ? _('Loaded (%s / %s B trace buffer)').format(txt(stats.trace_bytes, '0'), txt(stats.ring_size, '262144'))
 				         : (avail ? _('Unloaded (idle, zero runtime overhead)') : _('Module missing (install kmod-xpon-diag)')) ]
 			];
 			if (loaded) {
 				rows.push([ _('PLOAM RX / TX'), '%s / %s'.format(txt(stats.ploam_rx, '0'), txt(stats.ploam_tx, '0')) ]);
 				rows.push([ _('OMCI RX / TX / Faked / Errors'), '%s / %s / %s / %s'.format(txt(stats.omci_rx, '0'), txt(stats.omci_tx, '0'), txt(stats.omci_fake, '0'), txt(stats.omci_err, '0')) ]);
+				if (stats.omci_rtt_samples) {
+					rows.push([ _('OMCI RTT (avg / max / samples)'), '%s us / %s us (%s)'.format(
+						txt(stats.omci_rtt_avg_us, '0'), txt(stats.omci_rtt_max_us, '0'), txt(stats.omci_rtt_samples, '0')) ]);
+				}
 				rows.push([ _('T-CONT / GEM Events'), '%s / %s'.format(txt(stats.tcont, '0'), txt(stats.gem, '0')) ]);
 				if (prm.monitor || monIfs.length) {
 					var ifList = monIfs.length
 						? monIfs.map(function(i) { return '%s (%s)'.format(i.name, i.up ? _('up') : _('down')); }).join(', ')
-						: 'xponmon-rx, xponmon-tx';
-					rows.push([ _('Capture Interfaces'), E('div', {}, [
+						: 'xponmon0';
+					rows.push([ _('Capture Interface'), E('div', {}, [
 						E('div', { 'class': 'xpon-mono' }, ifList),
 						E('div', { 'class': 'cbi-value-description' },
-							_('EtherType 0x88b5 capture: run tcpdump -i xponmon-rx -w - or Wireshark sshdump with xpon_diag.lua.'))
+							_('EtherType 0x88b5 capture: run tcpdump -i xponmon0 -w - or Wireshark sshdump with xpon_diag.lua.'))
 					]) ]);
 				}
 			}
@@ -1419,20 +1451,20 @@ return view.extend({
 					E('label', { 'class': 'cbi-value-title' }, _('Tracer options')),
 					E('div', { 'class': 'cbi-value-field' }, [
 						E('div', { 'class': 'xpon-filters', 'style': 'gap:14px;margin-bottom:6px' }, [
-							E('label', {}, [ pMonitor, ' ', _('Packet capture interfaces (xponmon-rx / xponmon-tx)') ]),
+							E('label', {}, [ pMonitor, ' ', _('Packet capture interface (xponmon0)') ]),
 							E('label', {}, [ pOmciDump, ' ', _('Dump full OMCI hex PDUs') ]),
 							E('label', {}, [ pDmesgLog, ' ', _('Mirror to dmesg') ]),
 							E('label', {}, [ pMask, ' ', _('Mask secrets') ])
 						]),
 						E('div', { 'class': 'xpon-filters' }, [
-							E('label', {}, [ _('PLOAM budget:'), ' ', pPloamLog ]),
-							E('label', {}, [ _('OMCI budget:'), ' ', pOmciLog ]),
+							E('label', {}, [ _('PLOAM budget (0=unlimited):'), ' ', pPloamLog ]),
+							E('label', {}, [ _('OMCI budget (0=unlimited):'), ' ', pOmciLog ]),
 							E('button', {
 								'type': 'button',
 								'class': 'cbi-button cbi-button-action',
 								'click': function() {
 									var args = readParamArgs();
-									return xpon.diagControl('set', args[0], args[1], args[2], args[3], args[4], -1)
+									return xpon.diagControl('set', args[0], args[1], args[2], args[3], args[4], args[5], -1, -1)
 										.then(function(st) {
 											paintStatus(st);
 											ui.addNotification(null, E('p', {}, _('Updated xpon-diag parameters.')), 'info');
@@ -1507,7 +1539,7 @@ return view.extend({
 							'type': 'button',
 							'class': 'cbi-button cbi-button-action',
 							'click': function() {
-								return xpon.diagReport(false, true, false).then(function(r) {
+								return xpon.diagReport(false, true).then(function(r) {
 									triggerDownload('xpon-full-report-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', r.content || '');
 								}).catch(function(e) { notifyErr(_('Full report'), e); });
 							}
@@ -1521,7 +1553,7 @@ return view.extend({
 							'type': 'button',
 							'class': 'cbi-button cbi-button-neutral',
 							'click': function() {
-								return xpon.diagReport(true, false, false).then(function(r) {
+								return xpon.diagReport(true, false).then(function(r) {
 									triggerDownload('xpon-olt-report-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', r.content || '');
 								}).catch(function(e) { notifyErr(_('Compact OLT report'), e); });
 							}
@@ -1535,7 +1567,7 @@ return view.extend({
 							'type': 'button',
 							'class': 'cbi-button cbi-button-neutral',
 							'click': function() {
-								return xpon.diagReport(false, true, true).then(function(r) {
+								return xpon.diagReportUnmasked(false, true).then(function(r) {
 									triggerDownload('xpon-unmasked-report-' + tsSlug() + '.txt', 'text/plain;charset=utf-8', r.content || '');
 								}).catch(function(e) { notifyErr(_('Unmasked report'), e); });
 							}
@@ -1559,6 +1591,24 @@ return view.extend({
 					])
 				]),
 				E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('OMCI Packet Capture (.pcap)')),
+					E('td', { 'class': 'td left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-neutral',
+							'click': function() {
+								return xpon.diagPcap().then(function(r) {
+									if (!r || !r.loaded)
+										throw new Error(_('xpon-diag module is not loaded'));
+									triggerDownload('xpon-omci-' + tsSlug() + '.pcap', 'application/vnd.tcpdump.pcap', b64ToBytes(r.content_b64));
+								}).catch(function(e) { notifyErr(_('PCAP download'), e); });
+							}
+						}, _('Download OMCI PCAP')),
+						E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:4px' },
+							_('Exports captured OMCI PDUs from the ring buffer as a standard EtherType 0x88b5 PCAP for Wireshark.'))
+					])
+				]),
+				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Current CLI Output')),
 					E('td', { 'class': 'td left' }, [
 						E('button', {
@@ -1571,7 +1621,7 @@ return view.extend({
 					])
 				]),
 				E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Runtime JSON Snapshot')),
+					E('td', { 'class': 'td left', 'style': 'font-weight:600' }, _('Runtime JSON Snapshot (Masked)')),
 					E('td', { 'class': 'td left' }, [
 						E('button', {
 							'type': 'button',
@@ -1582,12 +1632,12 @@ return view.extend({
 									xpon.diagStatus(),
 									xpon.diagTrace('trace')
 								]).then(function(res) {
-									var payload = JSON.stringify({
+									var payload = JSON.stringify(redactSecrets({
 										generated_at: new Date().toISOString(),
 										overview: res[0],
 										diag_status: res[1],
 										diag_trace: res[2]
-									}, null, 2);
+									}), null, 2);
 									triggerDownload('xpon-snapshot-' + tsSlug() + '.json', 'application/json;charset=utf-8', payload);
 								}).catch(function(e) { notifyErr(_('JSON snapshot'), e); });
 							}
@@ -1603,18 +1653,25 @@ return view.extend({
 							'download': 'xpon_diag.lua'
 						}, _('Download xpon_diag.lua')),
 						E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:4px' },
-							_('Wireshark 4.x Lua dissector for EtherType 0x88b5 frames captured on xponmon-rx / xponmon-tx.'))
+							_('Wireshark 4.x Lua dissector for EtherType 0x88b5 frames captured on xponmon0 or exported via PCAP.'))
 					])
 				])
 			])
 		]);
 
-		refreshStatus();
-		runCli(currentCmd);
+		var diagInitialized = false;
+		function onActivate() {
+			if (diagInitialized)
+				return;
+			diagInitialized = true;
+			refreshStatus();
+			runCli(currentCmd);
+		}
 
 		return {
 			node: E('div', {}, [ summarySection, tracerSection, cliSection, downloadSection ]),
-			refresh: refreshAll
+			refresh: refreshAll,
+			onActivate: onActivate
 		};
 	},
 
@@ -1637,6 +1694,13 @@ return view.extend({
 			var eponPanel = self.renderEponTab(devices, overview, eponFormNode);
 			var diagPanel = self.renderDiagTab(overview);
 
+			var diagTabPane = E('div', { 'data-tab': 'diagnostics', 'data-tab-title': _('Diagnostics') }, [
+				diagPanel.node
+			]);
+			diagTabPane.addEventListener('cbi-tab-active', function() {
+				diagPanel.onActivate();
+			});
+
 			var tabGroup = E('div', {}, [
 				E('div', { 'data-tab': 'config', 'data-tab-title': _('Configuration') }, [
 					configFormNode
@@ -1647,9 +1711,7 @@ return view.extend({
 				E('div', { 'data-tab': 'epon', 'data-tab-title': _('EPON') }, [
 					eponPanel.node
 				]),
-				E('div', { 'data-tab': 'diagnostics', 'data-tab-title': _('Diagnostics') }, [
-					diagPanel.node
-				])
+				diagTabPane
 			]);
 
 			var viewNode = E('div', {}, [

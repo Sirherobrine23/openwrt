@@ -1,16 +1,19 @@
 --[[
-  Wireshark Lua dissector for Linux xpon-diag monitor frames (xponmon-rx / xponmon-tx)
-  EtherType: 0x88B5 (ETH_P_802_EX1)
+  Wireshark Lua dissector for Linux xpon-diag monitor frames (xponmon0 / legacy xponmon-rx/tx)
+  and raw OMCI frames (EtherType 0x88B5 / ETH_P_802_EX1, compatible with omcilog2pcap / xpon-diag pcap).
 
-  Monitor header (8 bytes, big-endian):
-    offset 0 (u8):   version (1)
-    offset 1 (u8):   type (1 = GPON PLOAM, 2 = XGS-PON PLOAM, 3 = OMCI)
-    offset 2 (be16): port (ONU-ID for PLOAM, GEM Port for OMCI)
-    offset 4 (be32): device_id (xPON device ID)
-    offset 8..:      payload (12B GPON PLOAM / 40B XGS-PON PLOAM / OMCI PDU)
+  Monitor header v2 (12 bytes, big-endian):
+    offset 0 (2B):   magic ("XP", 0x58 0x50)
+    offset 2 (u8):   version (2)
+    offset 3 (u8):   type (1 = GPON PLOAM, 2 = XGS-PON PLOAM, 3 = OMCI, 4 = EPON OAM)
+    offset 4 (u8):   flags (bit0=TX, bit1=FAKED, bit2=EXTENDED)
+    offset 5 (u8):   reserved
+    offset 6 (be16): port (ONU-ID for PLOAM, GEM Port for OMCI, LLID for EPON OAM)
+    offset 8 (be32): device_id (xPON device ID)
+    offset 12..:     payload
 
-  Self-contained (no BinDecHex.lua dependency) and compatible with Wireshark 4.x / Lua 5.5+.
-  OMCI Managed Entity definitions based on ITU-T G.984.4 / G.988 omci.lua dissector.
+  Also supports legacy v1 (8-byte header) and raw OMCI fallback (Device ID 0x0A/0x0B at offset 3).
+  Self-contained (no BinDecHex.lua dependency) and compatible with Wireshark 3.x/4.x (Lua 5.1-5.5).
 --]]
 
 -- Pure-Lua hex-to-binary helper (replaces BinDecHex.lua, Lua 5.1-5.5 compatible)
@@ -57,9 +60,13 @@ local f_iface_name = Field.new("frame.interface_name")
 local xpon_diag = Proto("xpon_diag", "xPON Diagnostics Monitor")
 local gpon_ploam = Proto("gpon_ploam", "GPON PLOAM (G.984.3)")
 local xgspon_ploam = Proto("xgspon_ploam", "XGS-PON PLOAM (G.9807.1)")
-local omciproto = Proto("omci", "OMCI Protocol")
+local epon_oam = Proto("xpon_epon_oam", "EPON OAM (IEEE 802.3ah)")
+local omciproto = Proto("xpon_omci", "xPON OMCI Protocol")
+
+local omci_table_state = {}
 
 function omciproto.init()
+	omci_table_state = {}
 end
 
 -- Preferences for PLOAM direction when interface name doesn't contain rx/tx
@@ -79,7 +86,12 @@ xpon_diag.prefs.ploam_dir = Pref.enum(
 	false
 )
 
-local function resolve_ploam_dir()
+local function resolve_ploam_dir(pinfo)
+	if pinfo and pinfo.private and pinfo.private["xpon_diag.dir"] then
+		local d = pinfo.private["xpon_diag.dir"]
+		if d == "US" or d == "DS" then return d end
+	end
+
 	local pref = xpon_diag.prefs.ploam_dir
 	if pref == DIR_DOWN then return "DS" end
 	if pref == DIR_UP then return "US" end
@@ -371,7 +383,7 @@ setmetatable(evto_prio_f, evto_prio_f_meta)
 
 local evto_vid_f_meta = {
 	__index = function(t,k)
-		if k > 2 and k < 4095 then 
+		if k >= 2 and k <= 4094 then 
 			return "VLAN " .. k
 		else 
 			return "Reserved"
@@ -467,7 +479,7 @@ setmetatable(evto_prio_t, evto_prio_t_meta)
 
 local evto_vid_t_meta = {
 	__index = function(vid, j)
-		if j > 1  and  j < 4094 then
+		if j >= 2 and j <= 4094 then
 			return "Set VLANID to " .. j .. ""
 		else
 			return "Reserved"
@@ -524,7 +536,7 @@ local dacl_tc_tst = {
 
 local msgtype_meta = {
 	__index = function(t, k)   
-		if k < 4 or k > 28 then
+		if k < 4 or k > 29 then
 			return "Reserved"
 		end
 	end
@@ -555,7 +567,8 @@ local msgtype = {
 	[25]="Reboot",
 	[26]="Get Next",
 	[27]="Test Result",
-	[28]="Get Current Data"
+	[28]="Get Current Data",
+	[29]="SetTable"
 }
 setmetatable(msgtype, msgtype_meta)
 
@@ -1492,18 +1505,18 @@ local omci_def = {
 	{ attname="Next link trace transaction identifier", length=4, setbycreate=false }},
 
 [304] = { me_class_name = "Dot1ag MEP CCM database",
-	{ attname="RMEP 1 database table", length=N, setbycreate=false },
-	{ attname="RMEP 2 database table", length=N, setbycreate=false },
-	{ attname="RMEP 3 database table", length=N, setbycreate=false },
-	{ attname="RMEP 4 database table", length=N, setbycreate=false },
-	{ attname="RMEP 5 database table", length=N, setbycreate=false },
-	{ attname="RMEP 6 database table", length=N, setbycreate=false },
-	{ attname="RMEP 7 database table", length=N, setbycreate=false },
-	{ attname="RMEP 8 database table", length=N, setbycreate=false },
-	{ attname="RMEP 9 database table", length=N, setbycreate=false },
-	{ attname="RMEP 10 database table", length=N, setbycreate=false },
-	{ attname="RMEP 11 database table", length=N, setbycreate=false },
-	{ attname="RMEP 12 database table", length=N, setbycreate=false }},
+	{ attname="RMEP 1 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 2 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 3 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 4 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 5 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 6 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 7 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 8 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 9 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 10 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 11 database table", length=16, table=true, setbycreate=false },
+	{ attname="RMEP 12 database table", length=16, table=true, setbycreate=false }},
 
 [305] = { me_class_name = "Dot1ag CFM stack",
 	{ attname="Layer 2 type", length=1, setbycreate=false },
@@ -1811,7 +1824,27 @@ local omci_def = {
 	{ attname="LODS event restored count", length=4, setbycreate=false },
 	{ attname="ONU reactivation by LODS events", length=4, setbycreate=false }},
 
-[65282] = { me_class_name = "Nokia VS ME - Ethernet Traffic Monitoring History Data)",
+[255] = { me_class_name = "Vendor-Specific ME 255 (Huawei/ZTE)",
+	{ attname="Attribute 1", length=4, setbycreate=false },
+	{ attname="Attribute 2", length=4, setbycreate=false }},
+
+[350] = { me_class_name = "Huawei Vendor ME 350 (Optical/ONT Extended Config)",
+	{ attname="Attribute 1", length=4, setbycreate=false },
+	{ attname="Attribute 2", length=4, setbycreate=false }},
+
+[370] = { me_class_name = "Huawei Vendor ME 370 (ONT Capability / Extended)",
+	{ attname="Attribute 1", length=4, setbycreate=false },
+	{ attname="Attribute 2", length=4, setbycreate=false }},
+
+[373] = { me_class_name = "Huawei Vendor ME 373 (ONT Extended Info)",
+	{ attname="Attribute 1", length=4, setbycreate=false },
+	{ attname="Attribute 2", length=4, setbycreate=false }},
+
+[456] = { me_class_name = "Vendor-Specific ME 456",
+	{ attname="Attribute 1", length=4, setbycreate=false },
+	{ attname="Attribute 2", length=4, setbycreate=false }},
+
+[65282] = { me_class_name = "Nokia VS ME - Ethernet Traffic Monitoring History Data",
 	{ attname="Interval End Time", length=1, setbycreate=false },
 	{ attname="Threshold Data 1 / 2 Id", length=2, setbycreate=true },
 	{ attname="Frames upstream", length=4, setbycreate=false },
@@ -1819,7 +1852,7 @@ local omci_def = {
 	{ attname="Bytes upstream", length=4, setbycreate=false },
 	{ attname="Byte downstream", length=4, setbycreate=false },
 	{ attname="Dropped Frames upstream", length=4, setbycreate=false },
-	{ attname="Dropped Bytes upstream", length=4, setbycreate=false0 },
+	{ attname="Dropped Bytes upstream", length=4, setbycreate=false },
 	{ attname="Dropped Frames downstream", length=4, setbycreate=false },
 	{ attname="Dropped Bytes downstream", length=4, setbycreate=false },
 	{ attname="Multicast Frames upstream", length=4, setbycreate=true },
@@ -1828,6 +1861,10 @@ local omci_def = {
 	{ attname="Bytes downstream - 64b", length=8, setbycreate=false },
 	{ attname="Packets upstream - 64b", length=8, setbycreate=false },
 	{ attname="Packets downstream - 64b", length=8, setbycreate=false }},
+
+[65305] = { me_class_name = "Vendor-Specific ME 65305",
+	{ attname="Attribute 1", length=4, setbycreate=false },
+	{ attname="Attribute 2", length=4, setbycreate=false }},
 
 [65529] = { me_class_name = "ONU capability",
 	{ attname="Operator ID", length=4, setbycreate=false },
@@ -2083,23 +2120,27 @@ function omciproto.dissector(buffer, pinfo, tree)
 				if not attr_bytes then break end
 				if attr.table == true then
 					content_subtree:add(attr_bytes, string.format("%2.2d: %s", i, attr.attname))
+					local tkey = string.format("%d:%d:%d", me_class_id, me_instance:uint(), i)
+					local tstate = omci_table_state[tkey]
 					if msg_type_mt == "Get" and safe_slice(content, attribute_offset, 4) then
-						attr.tablesize = content(attribute_offset, 4):uint()
-						attr.tablecontent = ""
-					elseif msg_type_mt == "Get Next" then
+						omci_table_state[tkey] = {
+							size = content(attribute_offset, 4):uint(),
+							content = ""
+						}
+					elseif msg_type_mt == "Get Next" and tstate ~= nil then
 						local chunk_len = math.min(29, slice_len - 3)
-						if attr.tablesize ~= nil and attr.tablesize >= chunk_len and chunk_len > 0 then
-							attr.tablesize = attr.tablesize - chunk_len
-							attr.tablecontent = (attr.tablecontent or "") .. tostring(content(3, chunk_len))
-						elseif attr.tablesize ~= nil and attr.tablesize > 0 then
-							local rem = math.min(attr.tablesize, slice_len - 3)
-							attr.tablecontent = (attr.tablecontent or "") .. tostring(content(3, rem))
-							attr.tablesize = 0
+						if tstate.size >= chunk_len and chunk_len > 0 then
+							tstate.size = tstate.size - chunk_len
+							tstate.content = tstate.content .. tostring(content(3, chunk_len))
+						elseif tstate.size > 0 then
+							local rem = math.min(tstate.size, slice_len - 3)
+							tstate.content = tstate.content .. tostring(content(3, rem))
+							tstate.size = 0
 						end
-						if attr.tablecontent and attr.length > 0 then
-							local max_j = math.floor((string.len(attr.tablecontent) - 2 * attr.length) / (2 * attr.length))
+						if tstate.content and attr.length > 0 then
+							local max_j = math.floor((string.len(tstate.content) - 2 * attr.length) / (2 * attr.length))
 							for j = 0, max_j do
-								local value = string.sub(attr.tablecontent, (j * 2 * attr.length) + 1, 2 * (j * attr.length + attr.length))
+								local value = string.sub(tstate.content, (j * 2 * attr.length) + 1, 2 * (j * attr.length + attr.length))
 								local nval = tonumber(value, 16)
 								if nval then
 									content_subtree:add(f.omci_me, nval)
@@ -2143,13 +2184,78 @@ function omciproto.dissector(buffer, pinfo, tree)
 		end
 	end
 
-	-- Set / Create / Delete / MIB Reset / Test / Reboot / Synchronize Time Response
+	-- Set / Create / Delete / MIB Reset / Test / Reboot / Synchronize Time / SetTable / SW Download Responses
 	if (msg_type_mt == "Set" or msg_type_mt == "Create" or msg_type_mt == "Delete"
 		or msg_type_mt == "MIB Reset" or msg_type_mt == "Test"
-		or msg_type_mt == "Reboot" or msg_type_mt == "Synchronize Time")
+		or msg_type_mt == "Reboot" or msg_type_mt == "Synchronize Time"
+		or msg_type_mt == "SetTable" or msg_type_mt == "Start Software Download"
+		or msg_type_mt == "Download Section" or msg_type_mt == "End Software Download"
+		or msg_type_mt == "Activate Software" or msg_type_mt == "Commit Software")
 		and msg_type_ar == 0 and msg_type_ak == 1 and slice_len >= 1 then
 		local res_code = content(0, 1):uint()
 		subtree:add(content(0, 1), "Result: " .. result_str(res_code) .. " (" .. tostring(content(0, 1)) .. ")")
+		if msg_type_mt == "Set" and res_code == 9 and slice_len >= 5 then
+			local unsup_mask = content(1, 2)
+			local fail_mask = content(3, 2)
+			subtree:add(unsup_mask, "Unsupported Attribute Mask: 0x" .. tostring(unsup_mask) .. " (" .. hex2bin(unsup_mask) .. ")")
+			subtree:add(fail_mask, "Failed Attribute Mask: 0x" .. tostring(fail_mask) .. " (" .. hex2bin(fail_mask) .. ")")
+		elseif msg_type_mt == "Start Software Download" and slice_len >= 2 then
+			subtree:add(content(1, 1), "Window Size: " .. (content(1, 1):uint() + 1) .. " sections")
+		elseif msg_type_mt == "Download Section" and slice_len >= 2 then
+			subtree:add(content(1, 1), "Download Section Number: " .. content(1, 1):uint())
+		end
+	end
+
+	-- SetTable Request (msg_type 29)
+	if msg_type_mt == "SetTable" and msg_type_ar == 1 and msg_type_ak == 0 and slice_len >= 2 then
+		local attribute_mask = content(0, 2)
+		local attributemask_subtree = subtree:add(attribute_mask, "Attribute Mask (0x" .. tostring(attribute_mask) .. ")")
+		attributemask_subtree:add(attribute_mask, hex2bin(attribute_mask))
+		if slice_len > 2 then
+			subtree:add(content(2, slice_len - 2), string.format("Table Entry Data (%d bytes)", slice_len - 2))
+		end
+	end
+
+	-- Attribute Value Change (AVC, msg_type 17)
+	if msg_type_mt == "Attribute Value Change" and msg_type_ar == 0 and msg_type_ak == 0 and slice_len >= 2 then
+		local attribute_mask = content(0, 2)
+		local attributemask_subtree = subtree:add(attribute_mask, "Attribute Mask (0x" .. tostring(attribute_mask) .. ")")
+		attributemask_subtree:add(attribute_mask, hex2bin(attribute_mask))
+		local content_subtree = subtree:add(content, "Changed Attributes")
+		local attributes = omci_def[me_class_id]
+		local attribute_offset = 2
+		for i = 1, #attributes do
+			local attr = attributes[i]
+			if i <= 16 and attribute_mask:bitfield(i - 1, 1) == 1 then
+				local attr_bytes = safe_slice(content, attribute_offset, attr.length)
+				if not attr_bytes then break end
+				local sub = content_subtree:add(attr_bytes, string.format("%2.2d: %s (%s)", i, attr.attname, tostring(attr_bytes)))
+				if attr.callback ~= nil then
+					invoke_attr_callback(attr.callback, f, sub, attr_bytes)
+				end
+				attribute_offset = attribute_offset + attr.length
+			end
+		end
+	end
+
+	-- Software Download Requests (19-22)
+	if msg_type_mt == "Start Software Download" and msg_type_ar == 1 and msg_type_ak == 0 and slice_len >= 6 then
+		subtree:add(content(0, 1), "Window Size: " .. (content(0, 1):uint() + 1) .. " sections")
+		subtree:add(content(1, 4), "Image Size: " .. content(1, 4):uint() .. " bytes")
+		subtree:add(content(5, 1), "Number of Circuit Pack Instances: " .. content(5, 1):uint())
+	elseif msg_type_mt == "Download Section" and msg_type_ak == 0 and slice_len >= 1 then
+		subtree:add(content(0, 1), "Download Section Number: " .. content(0, 1):uint())
+		if slice_len > 1 then
+			subtree:add(content(1, slice_len - 1), string.format("Section Data (%d bytes)", slice_len - 1))
+		end
+	elseif msg_type_mt == "End Software Download" and msg_type_ar == 1 and msg_type_ak == 0 and slice_len >= 9 then
+		subtree:add(content(0, 4), "CRC-32: 0x" .. tostring(content(0, 4)))
+		subtree:add(content(4, 4), "Image Size: " .. content(4, 4):uint() .. " bytes")
+		subtree:add(content(8, 1), "Number of Circuit Pack Instances: " .. content(8, 1):uint())
+	elseif msg_type_mt == "Activate Software" and msg_type_ar == 1 and msg_type_ak == 0 and slice_len >= 1 then
+		local act_flags = content(0, 1):uint()
+		local act_names = { [0] = "Unconditional", [1] = "Only if no POTS/VoIP call", [2] = "Only if no emergency call" }
+		subtree:add(content(0, 1), string.format("Activate Flags: 0x%02x (%s)", act_flags, act_names[act_flags] or "Reserved"))
 	end
 
 	-- Create Request
@@ -2287,8 +2393,9 @@ function omciproto.dissector(buffer, pinfo, tree)
 	end
 
 	local dir_tag = (msg_type_ar == 1) and "OLT>" or "ONU<"
-	local info_str = string.format("%s %-18s ME=%s (%d) Inst=0x%04x TCI=0x%04x",
-		dir_tag, msg_type_mt, me_class_name, me_class_id, me_instance:uint(), tci:uint())
+	local faked_tag = (pinfo.private and pinfo.private["xpon_diag.faked"] == "1") and " [FAKED]" or ""
+	local info_str = string.format("%s %-18s ME=%s (%d) Inst=0x%04x TCI=0x%04x%s",
+		dir_tag, msg_type_mt, me_class_name, me_class_id, me_instance:uint(), tci:uint(), faked_tag)
 	pinfo.cols.info:set(info_str)
 	subtree:append_text(", " .. info_str)
 end
@@ -2362,7 +2469,7 @@ function gpon_ploam.dissector(buffer, pinfo, tree)
 	local blen = buffer:len()
 	if blen < 2 then return end
 
-	local dir = resolve_ploam_dir()
+	local dir = resolve_ploam_dir(pinfo)
 	local onu_id_r = buffer(0, 1)
 	local msg_id_r = buffer(1, 1)
 	local onu_id = onu_id_r:uint()
@@ -2397,7 +2504,7 @@ function gpon_ploam.dissector(buffer, pinfo, tree)
 				ctree:add(content(3, 1), string.format("Type 3 Pattern: 0x%02x", t3))
 				ctree:add(content(4, 3), "Delimiter: 0x" .. delim)
 				ctree:add(content(7, 1), string.format("Flags: 0x%02x (PreEqD=%d, SNMask=%d, PowerLvl=%d)",
-					flags, (flags >> 5) & 1, (flags >> 4) & 1, flags & 0x03))
+					flags, content(7, 1):bitfield(2, 1), content(7, 1):bitfield(3, 1), content(7, 1):bitfield(6, 2)))
 				ctree:add(content(8, 2), "Pre-assigned EqD: " .. pre_eqd)
 				detail = string.format("guard=%d delim=0x%s flags=0x%02x", guard, delim, flags)
 			elseif msg_id == 0x03 then -- Assign_ONU-ID
@@ -2409,7 +2516,7 @@ function gpon_ploam.dissector(buffer, pinfo, tree)
 			elseif msg_id == 0x04 then -- Ranging_Time
 				local opt = content(0, 1):uint()
 				local eqd = content(1, 4):uint()
-				ctree:add(content(0, 1), string.format("Options: 0x%02x (%s)", opt, (opt & 1) == 1 and "Protection" or "Main"))
+				ctree:add(content(0, 1), string.format("Options: 0x%02x (%s)", opt, content(0, 1):bitfield(7, 1) == 1 and "Protection" or "Main"))
 				ctree:add(fg.eqd, content(1, 4), eqd)
 				detail = string.format("EqD=%u", eqd)
 			elseif msg_id == 0x06 then -- Disable_Serial_Number
@@ -2420,8 +2527,8 @@ function gpon_ploam.dissector(buffer, pinfo, tree)
 				detail = string.format("mode=0x%02x SN=%s", mode, sn)
 			elseif msg_id == 0x08 then -- Encrypted_Port-ID
 				local flags = content(0, 1):uint()
-				local enc = flags & 1
-				local is_gem = (flags >> 1) & 1
+				local enc = content(0, 1):bitfield(7, 1)
+				local is_gem = content(0, 1):bitfield(6, 1)
 				local port_id = content(1, 2):bitfield(0, 12)
 				ctree:add(content(0, 1), string.format("Flags: 0x%02x (Type=%s, Encrypted=%s)",
 					flags, is_gem == 1 and "GEM" or "ATM", enc == 1 and "Yes" or "No"))
@@ -2434,7 +2541,7 @@ function gpon_ploam.dissector(buffer, pinfo, tree)
 				ctree:add(content(2, 1), string.format("Type: 0x%02x (%s)", atype, gpon_alloc_types[atype] or "Unknown"))
 				detail = string.format("Alloc-ID=%d type=0x%02x", alloc_id, atype)
 			elseif msg_id == 0x0e then -- Configure_Port-ID
-				local act = content(0, 1):uint() & 1
+				local act = content(0, 1):bitfield(7, 1)
 				local port_id = content(1, 2):bitfield(0, 12)
 				ctree:add(content(0, 1), "Activate: " .. (act == 1 and "Activate" or "Deactivate"))
 				ctree:add(fg.port_id, content(1, 2), port_id)
@@ -2514,7 +2621,7 @@ function xgspon_ploam.dissector(buffer, pinfo, tree)
 	local blen = buffer:len()
 	if blen < 4 then return end
 
-	local dir = resolve_ploam_dir()
+	local dir = resolve_ploam_dir(pinfo)
 	local onu_id_r = buffer(0, 2)
 	local msg_id_r = buffer(2, 1)
 	local seq_no_r = buffer(3, 1)
@@ -2537,7 +2644,21 @@ function xgspon_ploam.dissector(buffer, pinfo, tree)
 		local content = buffer(4, 36)
 		local ctree = subtree:add(fx.content, content)
 		if dir == "DS" then
-			if msg_id == 0x03 then -- Assign_ONU-ID
+			if msg_id == 0x01 then -- Burst_Profile
+				local pctl = content(0, 1):uint()
+				local pver = content(0, 1):bitfield(0, 4)
+				local pidx = content(0, 1):bitfield(6, 2)
+				local fec = content(1, 1):bitfield(7, 1)
+				local delim_len = content(2, 1):uint()
+				local pre_len = content(11, 1):uint()
+				ctree:add(content(0, 1), string.format("Profile Control: 0x%02x (ver=%d, idx=%d)", pctl, pver, pidx))
+				ctree:add(content(1, 1), string.format("US FEC: %s", fec == 1 and "Enabled" or "Disabled"))
+				ctree:add(content(2, 1), "Delimiter Length: " .. delim_len)
+				ctree:add(content(3, 8), "Delimiter: 0x" .. tostring(content(3, 8)))
+				ctree:add(content(11, 1), "Preamble Length: " .. pre_len)
+				ctree:add(content(12, 8), "Preamble: 0x" .. tostring(content(12, 8)))
+				detail = string.format("idx=%d ver=%d fec=%d", pidx, pver, fec)
+			elseif msg_id == 0x03 then -- Assign_ONU-ID
 				local assigned = content(0, 2):uint()
 				local sn = format_pon_sn(content(2, 8))
 				ctree:add(content(0, 2), "Assigned ONU-ID: " .. assigned)
@@ -2561,6 +2682,14 @@ function xgspon_ploam.dissector(buffer, pinfo, tree)
 				ctree:add(content(0, 2), "Alloc-ID: " .. alloc_id)
 				ctree:add(content(2, 1), string.format("Type: 0x%02x", atype))
 				detail = string.format("Alloc-ID=%d type=0x%02x", alloc_id, atype)
+			elseif msg_id == 0x0d then -- Key_Control
+				local ctrl = content(0, 1):uint()
+				local kidx = content(1, 1):uint()
+				local klen = content(2, 1):uint()
+				ctree:add(content(0, 1), string.format("Control Flag: %d (%s)", ctrl, ctrl == 0 and "New Key" or "Confirm"))
+				ctree:add(content(1, 1), "Key Index: " .. kidx)
+				ctree:add(content(2, 1), "Key Length: " .. klen)
+				detail = string.format("ctrl=%d idx=%d len=%d", ctrl, kidx, klen)
 			end
 		else
 			if msg_id == 0x01 then -- Serial_Number_ONU
@@ -2569,6 +2698,18 @@ function xgspon_ploam.dissector(buffer, pinfo, tree)
 				ctree:add(fx.sn, content(0, 8), sn)
 				ctree:add(content(8, 4), "Random Delay: " .. rdelay)
 				detail = string.format("SN=%s delay=%u", sn, rdelay)
+			elseif msg_id == 0x02 then -- Registration
+				ctree:add(content(0, 36), "Registration ID: 0x" .. tostring(content(0, 36)))
+				detail = "Registration_ID"
+			elseif msg_id == 0x05 then -- Key_Report
+				local rtype = content(0, 1):uint()
+				local kidx = content(1, 1):uint()
+				local frag = content(2, 1):uint()
+				ctree:add(content(0, 1), string.format("Report Type: %d (%s)", rtype, rtype == 0 and "New Key" or "Existing Key"))
+				ctree:add(content(1, 1), "Key Index: " .. kidx)
+				ctree:add(content(2, 1), "Fragment No: " .. frag)
+				ctree:add(content(3, 16), "Key Fragment: 0x" .. tostring(content(3, 16)))
+				detail = string.format("type=%d idx=%d frag=%d", rtype, kidx, frag)
 			elseif msg_id == 0x09 then -- Acknowledgment
 				local code = content(0, 1):uint()
 				ctree:add(content(0, 1), "Completion Code: " .. code)
@@ -2584,63 +2725,170 @@ function xgspon_ploam.dissector(buffer, pinfo, tree)
 end
 
 -- ============================================================================
+-- EPON OAM Dissector (IEEE 802.3ah Slow Protocol 0x03)
+-- ============================================================================
+local epon_oam_codes = {
+	[0x00] = "Information",
+	[0x01] = "Event Notification",
+	[0x02] = "Variable Request",
+	[0x03] = "Variable Response",
+	[0x04] = "Loopback Control",
+	[0xfe] = "Organization Specific",
+}
+
+local fe = epon_oam.fields
+fe.subtype = ProtoField.uint8("xpon_epon_oam.subtype", "Subtype", base.HEX)
+fe.flags   = ProtoField.uint16("xpon_epon_oam.flags", "Flags", base.HEX)
+fe.code    = ProtoField.uint8("xpon_epon_oam.code", "Code", base.HEX, epon_oam_codes)
+fe.data    = ProtoField.bytes("xpon_epon_oam.data", "OAMPDU Data")
+
+function epon_oam.dissector(buffer, pinfo, tree)
+	local blen = buffer:len()
+	if blen < 4 then return end
+	local dir = resolve_ploam_dir(pinfo)
+	local sub = buffer(0, 1):uint()
+	local flg = buffer(1, 2):uint()
+	local code = buffer(3, 1):uint()
+	local cname = epon_oam_codes[code] or string.format("Unknown (0x%02x)", code)
+
+	pinfo.cols.protocol = "EPON-OAM"
+	local subtree = tree:add(epon_oam, buffer())
+	subtree:add(fe.subtype, buffer(0, 1))
+	subtree:add(fe.flags, buffer(1, 2))
+	subtree:add(fe.code, buffer(3, 1))
+	if blen > 4 then
+		subtree:add(fe.data, buffer(4))
+	end
+	local arrow = (dir == "US") and "ONU<" or "OLT>"
+	local info = string.format("%s %-20s Flags=0x%04x (%d B)", arrow, cname, flg, blen)
+	pinfo.cols.info:set(info)
+	subtree:append_text(", " .. info)
+end
+
+-- ============================================================================
 -- Top-level xpon-diag Monitor Header Dissector (EtherType 0x88B5)
 -- ============================================================================
 local frame_types = {
 	[1] = "GPON PLOAM",
 	[2] = "XGS-PON PLOAM",
 	[3] = "OMCI",
+	[4] = "EPON OAM",
 }
 
 local fd = xpon_diag.fields
+fd.magic     = ProtoField.string("xpon_diag.magic", "Magic")
 fd.version   = ProtoField.uint8("xpon_diag.version", "Version", base.DEC)
 fd.type      = ProtoField.uint8("xpon_diag.type", "Frame Type", base.DEC, frame_types)
-fd.port      = ProtoField.uint16("xpon_diag.port", "Port (ONU-ID / GEM Port)", base.DEC_HEX)
+fd.flags     = ProtoField.uint8("xpon_diag.flags", "Flags", base.HEX)
+fd.flag_tx   = ProtoField.uint8("xpon_diag.flags.tx", "Direction", base.DEC, { [0] = "RX (Downstream)", [1] = "TX (Upstream)" }, 0x01)
+fd.flag_fake = ProtoField.uint8("xpon_diag.flags.faked", "Faked Response", base.DEC, { [0] = "No", [1] = "Yes" }, 0x02)
+fd.flag_ext  = ProtoField.uint8("xpon_diag.flags.extended", "Extended OMCI", base.DEC, { [0] = "No", [1] = "Yes" }, 0x04)
+fd.port      = ProtoField.uint16("xpon_diag.port", "Port (ONU-ID / GEM Port / LLID)", base.DEC_HEX)
 fd.device_id = ProtoField.uint32("xpon_diag.device_id", "xPON Device ID", base.DEC)
 
 function xpon_diag.dissector(buffer, pinfo, tree)
 	local blen = buffer:len()
 	if blen < 8 then return end
 
-	local ver_r   = buffer(0, 1)
-	local typ_r   = buffer(1, 1)
-	local port_r  = buffer(2, 2)
-	local devid_r = buffer(4, 4)
+	pinfo.private["xpon_diag.dir"] = nil
+	pinfo.private["xpon_diag.faked"] = nil
 
-	local ver   = ver_r:uint()
-	local typ   = typ_r:uint()
-	local port  = port_r:uint()
-	local devid = devid_r:uint()
+	-- Check v2 header: 12 bytes starting with magic "XP" (0x58, 0x50) and version == 2
+	if blen >= 12 and buffer(0, 1):uint() == 0x58 and buffer(1, 1):uint() == 0x50 and buffer(2, 1):uint() == 2 then
+		local magic_r = buffer(0, 2)
+		local ver_r   = buffer(2, 1)
+		local typ_r   = buffer(3, 1)
+		local flg_r   = buffer(4, 1)
+		local port_r  = buffer(6, 2)
+		local devid_r = buffer(8, 4)
 
-	local typ_name = frame_types[typ] or string.format("Unknown (%d)", typ)
-	local port_label = (typ == 3) and "GEM Port" or "ONU-ID"
+		local typ   = typ_r:uint()
+		local flg   = flg_r:uint()
+		local port  = port_r:uint()
+		local devid = devid_r:uint()
+		local is_tx = (flg_r:bitfield(7, 1) == 1)
+		local is_faked = (flg_r:bitfield(6, 1) == 1)
 
-	pinfo.cols.protocol = "xPON-Diag"
-	local subtree = tree:add(
-		xpon_diag,
-		buffer(0, 8),
-		string.format("xPON Diagnostics Monitor, Type: %s, %s: %d, DevID: %d", typ_name, port_label, port, devid)
-	)
-	subtree:add(fd.version, ver_r)
-	subtree:add(fd.type, typ_r)
-	subtree:add(fd.port, port_r):append_text(" (" .. port_label .. ")")
-	subtree:add(fd.device_id, devid_r)
+		pinfo.private["xpon_diag.dir"] = is_tx and "US" or "DS"
+		pinfo.private["xpon_diag.faked"] = is_faked and "1" or "0"
 
-	if ver ~= 1 then
-		pinfo.cols.info:set(string.format("Unsupported xpon-diag header version %d", ver))
+		local typ_name = frame_types[typ] or string.format("Unknown (%d)", typ)
+		local port_label = (typ == 3) and "GEM Port" or ((typ == 4) and "LLID" or "ONU-ID")
+		local dir_str = is_tx and "TX" or "RX"
+
+		pinfo.cols.protocol = "xPON-Diag"
+		local subtree = tree:add(
+			xpon_diag,
+			buffer(0, 12),
+			string.format("xPON Diagnostics Monitor v2, %s %s, %s: %d, DevID: %d%s",
+				dir_str, typ_name, port_label, port, devid, is_faked and " [FAKED]" or "")
+		)
+		subtree:add(fd.magic, magic_r)
+		subtree:add(fd.version, ver_r)
+		subtree:add(fd.type, typ_r)
+		local ftree = subtree:add(fd.flags, flg_r)
+		ftree:add(fd.flag_tx, flg_r)
+		ftree:add(fd.flag_fake, flg_r)
+		ftree:add(fd.flag_ext, flg_r)
+		subtree:add(fd.port, port_r):append_text(" (" .. port_label .. ")")
+		subtree:add(fd.device_id, devid_r)
+
+		local payload = buffer(12):tvb()
+		if typ == 1 then
+			gpon_ploam.dissector(payload, pinfo, tree)
+		elseif typ == 2 then
+			xgspon_ploam.dissector(payload, pinfo, tree)
+		elseif typ == 3 then
+			omciproto.dissector(payload, pinfo, tree)
+		elseif typ == 4 then
+			epon_oam.dissector(payload, pinfo, tree)
+		else
+			pinfo.cols.info:set(string.format("Unknown xpon-diag type %d (%d bytes)", typ, payload:len()))
+		end
 		return
 	end
 
-	local payload = buffer(8):tvb()
-	if typ == 1 then
-		gpon_ploam.dissector(payload, pinfo, tree)
-	elseif typ == 2 then
-		xgspon_ploam.dissector(payload, pinfo, tree)
-	elseif typ == 3 then
-		omciproto.dissector(payload, pinfo, tree)
-	else
-		pinfo.cols.info:set(string.format("Unknown xpon-diag type %d (%d bytes)", typ, payload:len()))
+	-- Check legacy v1 header: version==1, type in 1..3, devid < 64
+	local ver   = buffer(0, 1):uint()
+	local typ   = buffer(1, 1):uint()
+	local port  = buffer(2, 2):uint()
+	local devid = buffer(4, 4):uint()
+	if ver == 1 and typ >= 1 and typ <= 3 and devid < 64 then
+		local typ_name = frame_types[typ] or string.format("Unknown (%d)", typ)
+		local port_label = (typ == 3) and "GEM Port" or "ONU-ID"
+		pinfo.cols.protocol = "xPON-Diag"
+		local subtree = tree:add(
+			xpon_diag,
+			buffer(0, 8),
+			string.format("xPON Diagnostics Monitor v1, Type: %s, %s: %d, DevID: %d", typ_name, port_label, port, devid)
+		)
+		subtree:add(fd.version, buffer(0, 1))
+		subtree:add(fd.type, buffer(1, 1))
+		subtree:add(fd.port, buffer(2, 2)):append_text(" (" .. port_label .. ")")
+		subtree:add(fd.device_id, buffer(4, 4))
+
+		local payload = buffer(8):tvb()
+		if typ == 1 then
+			gpon_ploam.dissector(payload, pinfo, tree)
+		elseif typ == 2 then
+			xgspon_ploam.dissector(payload, pinfo, tree)
+		elseif typ == 3 then
+			omciproto.dissector(payload, pinfo, tree)
+		end
+		return
 	end
+
+	-- Fallback: raw OMCI PDU over EtherType 0x88B5 (omcilog2pcap / omcipcap / xpon-diag pcap)
+	if blen >= 10 then
+		local dev_id_byte = buffer(3, 1):uint()
+		if dev_id_byte == 0x0a or dev_id_byte == 0x0b then
+			omciproto.dissector(buffer, pinfo, tree)
+			return
+		end
+	end
+
+	pinfo.cols.protocol = "xPON-Diag"
+	pinfo.cols.info:set(string.format("Unrecognized 0x88B5 payload (%d bytes)", blen))
 end
 
 -- Register on EtherType 0x88B5 (ETH_P_802_EX1)

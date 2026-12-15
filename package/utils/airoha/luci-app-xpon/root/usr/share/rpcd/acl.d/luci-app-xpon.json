@@ -30,7 +30,8 @@
           "oam_status",
           "diag_status",
           "diag_trace",
-          "diag_report"
+          "diag_report",
+          "diag_pcap"
         ]
       },
       "uci": ["xpon"]
@@ -53,6 +54,7 @@
           "sync_services",
           "apply",
           "diag_control",
+          "diag_report_unmasked",
           "diag_cli"
         ]
       },
