@@ -163,4 +163,36 @@ let cbogus = build_diag_cli_spec('xpon-diag start --bogus');
 check(!cclr.error && cclr.argv[1] == 'clear' && !crst.error && crst.argv[1] == 'reset' && !!cbogus.error,
 	'build_diag_cli_spec accepts clear/reset and rejects invalid start flags');
 
+let cbuf = build_diag_cli_spec('xpon-diag start --buf-kb 512 --dump-max 512');
+let cset = build_diag_cli_spec('xpon-diag set monitor 1');
+let cset_bad = build_diag_cli_spec('xpon-diag set buf_kb 512');
+check(!cbuf.error && cbuf.argv[2] == '--buf-kb' && cbuf.argv[3] == '512' &&
+      !cset.error && cset.argv[1] == 'set' && cset.argv[2] == 'monitor' && cset.argv[3] == '1' &&
+      !!cset_bad.error,
+	'build_diag_cli_spec accepts --buf-kb/--dump-max and runtime set monitor');
+
+let masked = mask_diag_text(join('\n', [
+	"option serial 'HWTC12345678'",
+	"option password 'secretpw'",
+	'serial                   HWTC12345678',
+	'password                 secretpw',
+	'reg-id                   myregid',
+	'loid                     myloid'
+]), false);
+check(index(masked, 'HWTC12345678') < 0 && index(masked, 'secretpw') < 0 &&
+      index(masked, 'myregid') < 0 && index(masked, 'myloid') < 0,
+	'mask_diag_text redacts UCI and tabular config list secrets');
+
+let pcap = diag_build_pcap(join('\n', [
+	'[  12.345678] xpon0 OMCI_RX tci=0x0001 mt=15(MIB_Reset) cls=2 inst=0x0000 pdu=00014f0a000200000000000000000000',
+	'[  12.346000] xpon0 OMCI_TX tci=0x0001 mt=15(MIB_Reset) cls=2 inst=0x0000 rc=0(OK) pdu=00012f0a000200000000000000000000'
+]));
+check(pcap.packets == 2 && pcap.size > 24 && length(pcap.content_b64) > 0,
+	'diag_build_pcap exports OMCI RX/TX ring lines to standard PCAP');
+
+let rpt_masked = api.diag_report.call(request({ compact: true, full: false }));
+let rpt_unmasked = api.diag_report_unmasked.call(request({ compact: true, full: false }));
+check(rpt_masked.unmasked == false && rpt_unmasked.unmasked == true,
+	'diag_report enforces masking while diag_report_unmasked returns unmasked');
+
 print('Backend tests passed\n');

@@ -15,18 +15,22 @@ Usage: xpon-diag <command> [options]
 Commands:
   status                    Show module state, parameters, and counters
   start [opts]              Load xpon-diag.ko and apply options:
-                              --monitor      Create xponmon-rx / xponmon-tx capture links
+                              --monitor      Enable xponmon0 capture interface
                               --dmesg        Also mirror events to dmesg
                               --unmasked     Do not redact serial/password
                               --no-dump      Omit raw hex PDU dumps
-                              --ploam N      PLOAM log budget (default 500)
-                              --omci N       OMCI log budget (default 2000)
+                              --ploam N      PLOAM log budget (default 0 = unlimited)
+                              --omci N       OMCI log budget (default 0 = unlimited)
+                              --dump-max N   Max OMCI PDU hex dump bytes (default 1980)
+                              --buf-kb N     Ring buffer size in KiB at load (default 256)
   stop                      Unload xpon-diag.ko (zero runtime overhead)
   clear                     Clear ring buffer and reset counters
   trace                     Print captured PLOAM/OMCI event ring buffer
   snapshot                  Print current xPON device/PLOAM/OMCI/T-CONT/GEM snapshot
-  stats                     Print capture counters
-  set <param> <value>       Update runtime param (ploam_log|omci_log|omci_dump|dmesg_log|mask)
+  stats                     Print capture counters (including OMCI RTT & errors)
+  pcap [FILE|-]             Export captured OMCI PDUs from ring buffer as .pcap (0x88b5)
+  set <param> <value>       Update runtime param:
+                              ploam_log|omci_log|omci_dump|omci_dump_max|dmesg_log|mask|monitor
 EOF
 }
 
@@ -38,6 +42,13 @@ ensure_debugfs() {
 	if [ ! -d /sys/kernel/debug/xpon-diag ] && [ ! -f /sys/kernel/debug/devices_deferred ]; then
 		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
 	fi
+}
+
+bring_up_monitors() {
+	local iface
+	for iface in xponmon0 xponmon-rx xponmon-tx; do
+		[ -d "/sys/class/net/$iface" ] && ip link set "$iface" up 2>/dev/null || true
+	done
 }
 
 cmd_status() {
@@ -52,13 +63,13 @@ cmd_status() {
 	fi
 	echo "state=loaded"
 	echo "available=1"
-	for p in ploam_log omci_log omci_dump dmesg_log mask monitor; do
+	for p in ploam_log omci_log omci_dump omci_dump_max dmesg_log mask monitor buf_kb; do
 		if [ -r "$MOD_SYS/$p" ]; then
 			printf "%s=%s\n" "$p" "$(cat "$MOD_SYS/$p")"
 		fi
 	done
 	local ifaces="" iface
-	for iface in xponmon-rx xponmon-tx; do
+	for iface in xponmon0 xponmon-rx xponmon-tx; do
 		[ -d "/sys/class/net/$iface" ] && ifaces="${ifaces:+$ifaces,}$iface"
 	done
 	[ -n "$ifaces" ] && printf "monitor_ifaces=%s\n" "$ifaces"
@@ -69,7 +80,7 @@ cmd_status() {
 }
 
 cmd_start() {
-	local dmesg=0 mask=1 dump=1 ploam=500 omci=2000 monitor=0 ko iface
+	local dmesg=0 mask=1 dump=1 dump_max=1980 ploam=0 omci=0 monitor=0 buf_kb=256 ko
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -77,8 +88,10 @@ cmd_start() {
 			--dmesg) dmesg=1 ;;
 			--unmasked) mask=0 ;;
 			--no-dump) dump=0 ;;
-			--ploam) shift; ploam="${1:-500}" ;;
-			--omci) shift; omci="${1:-2000}" ;;
+			--ploam) shift; ploam="${1:-0}" ;;
+			--omci) shift; omci="${1:-0}" ;;
+			--dump-max) shift; dump_max="${1:-1980}" ;;
+			--buf-kb) shift; buf_kb="${1:-256}" ;;
 			-h|--help) usage; return 0 ;;
 			*) echo "Unknown option: $1" >&2; return 2 ;;
 		esac
@@ -93,34 +106,40 @@ cmd_start() {
 				"ploam_log=$ploam" \
 				"omci_log=$omci" \
 				"omci_dump=$dump" \
+				"omci_dump_max=$dump_max" \
 				"dmesg_log=$dmesg" \
 				"mask=$mask" \
-				"monitor=$monitor"
+				"monitor=$monitor" \
+				"buf_kb=$buf_kb"
 		else
 			modprobe "$MOD" \
 				"ploam_log=$ploam" \
 				"omci_log=$omci" \
 				"omci_dump=$dump" \
+				"omci_dump_max=$dump_max" \
 				"dmesg_log=$dmesg" \
 				"mask=$mask" \
-				"monitor=$monitor"
+				"monitor=$monitor" \
+				"buf_kb=$buf_kb"
 			printf '%s\n' "$ploam" > "$MOD_SYS/ploam_log"
 			printf '%s\n' "$omci"  > "$MOD_SYS/omci_log"
 			printf '%s\n' "$dump"  > "$MOD_SYS/omci_dump"
+			[ -w "$MOD_SYS/omci_dump_max" ] && printf '%s\n' "$dump_max" > "$MOD_SYS/omci_dump_max"
 			printf '%s\n' "$dmesg" > "$MOD_SYS/dmesg_log"
 			printf '%s\n' "$mask"  > "$MOD_SYS/mask"
+			[ -w "$MOD_SYS/monitor" ] && printf '%s\n' "$monitor" > "$MOD_SYS/monitor"
 		fi
 	else
 		printf '%s\n' "$ploam" > "$MOD_SYS/ploam_log"
 		printf '%s\n' "$omci"  > "$MOD_SYS/omci_log"
 		printf '%s\n' "$dump"  > "$MOD_SYS/omci_dump"
+		[ -w "$MOD_SYS/omci_dump_max" ] && printf '%s\n' "$dump_max" > "$MOD_SYS/omci_dump_max"
 		printf '%s\n' "$dmesg" > "$MOD_SYS/dmesg_log"
 		printf '%s\n' "$mask"  > "$MOD_SYS/mask"
+		[ -w "$MOD_SYS/monitor" ] && printf '%s\n' "$monitor" > "$MOD_SYS/monitor"
 	fi
 	if [ "$monitor" -eq 1 ]; then
-		for iface in xponmon-rx xponmon-tx; do
-			[ -d "/sys/class/net/$iface" ] && ip link set "$iface" up 2>/dev/null || true
-		done
+		bring_up_monitors
 	fi
 	cmd_status
 }
@@ -135,7 +154,7 @@ cmd_stop() {
 cmd_set() {
 	local param="${1:-}" val="${2:-}"
 	case "$param" in
-		ploam_log|omci_log|omci_dump|dmesg_log|mask) ;;
+		ploam_log|omci_log|omci_dump|omci_dump_max|dmesg_log|mask|monitor) ;;
 		*) echo "Invalid parameter: $param" >&2; return 2 ;;
 	esac
 	case "$val" in
@@ -146,7 +165,80 @@ cmd_set() {
 		return 1
 	fi
 	printf '%s\n' "$val" > "$MOD_SYS/$param"
+	if [ "$param" = "monitor" ] && [ "$val" -ne 0 ]; then
+		bring_up_monitors
+	fi
 	printf "%s=%s\n" "$param" "$(cat "$MOD_SYS/$param")"
+}
+
+cmd_pcap() {
+	local out="${1:-/tmp/xpon-omci-$(date +%Y%m%d-%H%M%S).pcap}"
+	ensure_debugfs
+	[ -r "$DBG_DIR/trace" ] || { echo "xpon-diag not loaded" >&2; return 1; }
+	command -v ucode >/dev/null 2>&1 || { echo "ucode is required for pcap export" >&2; return 1; }
+
+	ucode - "$DBG_DIR/trace" "$out" <<'EOF'
+import * as fs from 'fs';
+
+let trace_path = ARGV[0];
+let out_path = ARGV[1];
+let trace = fs.readfile(trace_path);
+if (trace == null) {
+	warn("Failed to read trace\n");
+	exit(1);
+}
+
+function u16le(v) { return chr(v & 0xff, (v >> 8) & 0xff); }
+function u32le(v) { return chr(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff); }
+function hex_to_bin(h) {
+	let out = '';
+	let n = length(h) & ~1;
+	for (let i = 0; i < n; i += 2) {
+		let b = int(substr(h, i, 2), 16);
+		if (b != null)
+			out += chr(b & 0xff);
+	}
+	return out;
+}
+
+// Synthetic OLT/ONU MACs compatible with omcilog2pcap / omcipcap (EtherType 0x88b5)
+const MAC_OLT = chr(0x08, 0x87, 0x01, 0x70, 0x17, 0x01);
+const MAC_ONU = chr(0x08, 0x87, 0x88, 0x00, 0x00, 0x00);
+const ETH_TYPE = chr(0x88, 0xb5);
+
+let chunks = [
+	// Global PCAP header (little-endian, v2.4, snaplen=65535, linktype=1 Ethernet)
+	u32le(0xa1b2c3d4) + u16le(2) + u16le(4) + u32le(0) + u32le(0) + u32le(65535) + u32le(1)
+];
+let pkt_count = 0;
+
+for (let line in split(trace, '\n')) {
+	let m = match(line, /^\[ *([0-9]+)\.([0-9]+)\] +(xpon[0-9]+ +)?(OMCI_RX|OMCI_TX) .* pdu=([0-9a-fA-F]+)/);
+	if (!m)
+		continue;
+	let ts_sec = int(m[1], 10) ?? 0;
+	let ts_usec = int(substr(m[2] + '000000', 0, 6), 10) ?? 0;
+	let is_tx = (m[4] == 'OMCI_TX');
+	let pdu = hex_to_bin(m[5]);
+	if (length(pdu) < 8)
+		continue;
+	let eth = (is_tx ? (MAC_OLT + MAC_ONU) : (MAC_ONU + MAC_OLT)) + ETH_TYPE + pdu;
+	let flen = length(eth);
+	push(chunks, u32le(ts_sec) + u32le(ts_usec) + u32le(flen) + u32le(flen) + eth);
+	pkt_count++;
+}
+
+let data = join('', chunks);
+if (out_path == '-') {
+	fs.stdout.write(data);
+} else {
+	if (fs.writefile(out_path, data) == null) {
+		warn(`Failed to write ${out_path}\n`);
+		exit(1);
+	}
+	printf("%s (%d packets)\n", out_path, pkt_count);
+}
+EOF
 }
 
 cmd="${1:-status}"
@@ -177,6 +269,7 @@ case "$cmd" in
 		[ -r "$DBG_DIR/stats" ] || { echo "xpon-diag not loaded" >&2; exit 1; }
 		cat "$DBG_DIR/stats"
 		;;
+	pcap) cmd_pcap "$@" ;;
 	set) cmd_set "$@" ;;
 	-h|--help|help) usage ;;
 	*) usage >&2; exit 2 ;;

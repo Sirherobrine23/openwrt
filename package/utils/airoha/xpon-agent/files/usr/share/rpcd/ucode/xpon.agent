@@ -1891,9 +1891,9 @@ function scan_veip_from_mib(mib_objects, omci_status) {
 
 const DIAG_MOD_SYS = '/sys/module/xpon_diag/parameters';
 const DIAG_DBG_DIR = '/sys/kernel/debug/xpon-diag';
-const DIAG_PARAMS = [ 'ploam_log', 'omci_log', 'omci_dump', 'dmesg_log', 'mask' ];
-const DIAG_RO_PARAMS = [ 'monitor' ];
-const DIAG_MON_IFACES = [ 'xponmon-rx', 'xponmon-tx' ];
+const DIAG_PARAMS = [ 'ploam_log', 'omci_log', 'omci_dump', 'omci_dump_max', 'dmesg_log', 'mask', 'monitor' ];
+const DIAG_RO_PARAMS = [ 'buf_kb' ];
+const DIAG_MON_IFACES = [ 'xponmon0', 'xponmon-rx', 'xponmon-tx' ];
 
 function read_trimmed(path) {
 	let v = fs.readfile(path);
@@ -1979,13 +1979,24 @@ function diag_get_status() {
 	};
 }
 
+function diag_bring_up_monitors() {
+	for (let iface in DIAG_MON_IFACES) {
+		if (fs.stat(`/sys/class/net/${iface}`) != null)
+			system([ '/sbin/ip', 'link', 'set', iface, 'up' ]);
+	}
+}
+
 function diag_write_param(name, val) {
 	if (index(DIAG_PARAMS, name) < 0)
 		return false;
 	let n = int(val);
 	if (n == null || n < 0 || n > 1000000)
 		return false;
-	return fs.writefile(`${DIAG_MOD_SYS}/${name}`, `${n}\n`) != null;
+	if (fs.writefile(`${DIAG_MOD_SYS}/${name}`, `${n}\n`) == null)
+		return false;
+	if (name == 'monitor' && n != 0)
+		diag_bring_up_monitors();
+	return true;
 }
 
 function diag_load_module(args) {
@@ -1995,9 +2006,9 @@ function diag_load_module(args) {
 		if (v != null && v >= 0 && v <= 1000000)
 			push(kv, `${p}=${int(v)}`);
 	}
-	let mon = args.monitor;
-	if (mon == 0 || mon == 1)
-		push(kv, `monitor=${int(mon)}`);
+	let buf_kb = args.buf_kb;
+	if (buf_kb != null && buf_kb >= 16 && buf_kb <= 16384)
+		push(kv, `buf_kb=${int(buf_kb)}`);
 
 	let kver = read_trimmed('/proc/sys/kernel/osrelease');
 	let ko = kver ? `/lib/modules/${kver}/xpon-diag.ko` : null;
@@ -2014,12 +2025,8 @@ function diag_load_module(args) {
 		}
 	}
 
-	if (mon == 1) {
-		for (let iface in DIAG_MON_IFACES) {
-			if (fs.stat(`/sys/class/net/${iface}`) != null)
-				system([ '/sbin/ip', 'link', 'set', iface, 'up' ]);
-		}
-	}
+	if (args.monitor == 1)
+		diag_bring_up_monitors();
 	return true;
 }
 
@@ -2064,10 +2071,58 @@ function fmt_kv_obj(obj) {
 function mask_diag_text(text, unmasked) {
 	if (unmasked || !text)
 		return text || '';
-	text = replace(text, /(option[[:space:]]+(password|reg_id|loid_password|pppoe_pass|key)[[:space:]]+')[^']*'/g, "$1<REDACTED>'");
-	text = replace(text, /("(password|reg_id|loid_password)":[[:space:]]*")[^"]*"/g, '$1<REDACTED>"');
-	text = replace(text, /((password|reg_id|loid_password)=)[^[:space:],]+/g, '$1<REDACTED>');
-	return text;
+	text = replace(text, /(option[[:space:]]+(serial|password|reg_id|loid|loid_password|pppoe_pass|key)[[:space:]]+')[^']*'/g, "$1<REDACTED>'");
+	text = replace(text, /("(serial|password|reg_id|loid|loid_password|pppoe_pass|key)":[[:space:]]*")[^"]*"/g, '$1<REDACTED>"');
+	text = replace(text, /((serial|password|reg_id|loid|loid_password)=)[^[:space:],]+/g, '$1<REDACTED>');
+	let out_lines = [];
+	for (let line in split(text, '\n')) {
+		let m = match(line, /^([ \t]*(serial|password|reg_id|loid|loid_password|reg-id|loid-password)[ \t]+)([^ \t\r\n]+)(.*)$/);
+		if (m && m[3] != '-' && m[3] != '<REDACTED>')
+			push(out_lines, `${m[1]}<REDACTED>${m[4]}`);
+		else
+			push(out_lines, line);
+	}
+	return join('\n', out_lines);
+}
+
+function diag_build_pcap(trace_text) {
+	function u16le(v) { return chr(v & 0xff, (v >> 8) & 0xff); }
+	function u32le(v) { return chr(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff); }
+	function hex_to_bin(h) {
+		let out = '';
+		let n = length(h) & ~1;
+		for (let i = 0; i < n; i += 2) {
+			let b = int(substr(h, i, 2), 16);
+			if (b != null)
+				out += chr(b & 0xff);
+		}
+		return out;
+	}
+	const MAC_OLT = chr(0x08, 0x87, 0x01, 0x70, 0x17, 0x01);
+	const MAC_ONU = chr(0x08, 0x87, 0x88, 0x00, 0x00, 0x00);
+	const ETH_TYPE = chr(0x88, 0xb5);
+
+	let chunks = [
+		u32le(0xa1b2c3d4) + u16le(2) + u16le(4) + u32le(0) + u32le(0) + u32le(65535) + u32le(1)
+	];
+	let packets = 0;
+	for (let line in split(trace_text || '', '\n')) {
+		let m = match(line, /^\[ *([0-9]+)\.([0-9]+)\] +(xpon[0-9]+ +)?(OMCI_RX|OMCI_TX) .* pdu=([0-9a-fA-F]+)/);
+		if (!m)
+			continue;
+		let ts_sec = int(m[1], 10) ?? 0;
+		let ts_usec = int(substr(m[2] + '000000', 0, 6), 10) ?? 0;
+		let is_tx = (m[4] == 'OMCI_TX');
+		let pdu = hex_to_bin(m[5]);
+		if (length(pdu) < 8)
+			continue;
+		let eth = (is_tx ? (MAC_OLT + MAC_ONU) : (MAC_ONU + MAC_OLT)) + ETH_TYPE + pdu;
+		let flen = length(eth);
+		push(chunks, u32le(ts_sec) + u32le(ts_usec) + u32le(flen) + u32le(flen) + eth);
+		packets++;
+	}
+	let raw = join('', chunks);
+	return { packets, size: length(raw), content_b64: b64enc(raw) };
 }
 
 function diag_uint(value, max) {
@@ -2232,6 +2287,63 @@ function diag_exec_xponctl(rest) {
 	return { output: fmt_kv_obj(field == 'family' ? { family: result.family } : result[field]) };
 }
 
+function diag_decode_omci_vlans() {
+	let mib = diag_call_local('omci_mib_list', {});
+	if (!mib || mib._err || !mib.objects)
+		return '';
+	let out = [];
+	for (let obj in mib.objects) {
+		let cid = obj.class_id;
+		let eid = obj.entity_id;
+		let attrs = {};
+		for (let a in (obj.attributes || [])) {
+			if (a.hex) {
+				let bytes = [];
+				for (let i = 0; i + 1 < length(a.hex); i += 2)
+					push(bytes, int(substr(a.hex, i, 2), 16) ?? 0);
+				attrs[a.index] = bytes;
+			}
+		}
+		if (cid == 84) {
+			let flist = attrs[1] || [];
+			let fwd = attrs[2] ? attrs[2][0] : null;
+			let nent = attrs[3] ? attrs[3][0] : int(length(flist) / 2);
+			let vids = [];
+			for (let i = 0; i < nent && (i * 2 + 1) < length(flist); i++) {
+				let tci = (flist[i * 2] << 8) | flist[i * 2 + 1];
+				push(vids, sprintf('%d(pcp=%d)', tci & 0x0fff, (tci >> 13) & 7));
+			}
+			push(out, sprintf('ME 84 (VLAN Filter) inst=0x%04x fwd_op=0x%02x entries=%d vids=[%s]',
+					  eid, fwd ?? 0, nent, join(', ', vids)));
+		} else if (cid == 171) {
+			let atype = attrs[1] ? attrs[1][0] : null;
+			let itpid = attrs[3] && length(attrs[3]) >= 2 ? ((attrs[3][0] << 8) | attrs[3][1]) : 0x8100;
+			let otpid = attrs[4] && length(attrs[4]) >= 2 ? ((attrs[4][0] << 8) | attrs[4][1]) : 0x8100;
+			let ds_mode = attrs[5] ? attrs[5][0] : 0;
+			let tbl = attrs[6] || [];
+			let aptr = attrs[7] && length(attrs[7]) >= 2 ? ((attrs[7][0] << 8) | attrs[7][1]) : 0;
+			let nrules = int(length(tbl) / 16);
+			push(out, sprintf('ME 171 (Ext VLAN) inst=0x%04x assoc_type=%d assoc_ptr=0x%04x tpid=0x%04x/0x%04x ds_mode=%d rules=%d',
+					  eid, atype ?? 0, aptr, itpid, otpid, ds_mode, nrules));
+			for (let r = 0; r < nrules; r++) {
+				let o = r * 16;
+				let f_out = (tbl[o] << 24) | (tbl[o+1] << 16) | (tbl[o+2] << 8) | tbl[o+3];
+				let f_in  = (tbl[o+4] << 24) | (tbl[o+5] << 16) | (tbl[o+6] << 8) | tbl[o+7];
+				let t_out = (tbl[o+8] << 24) | (tbl[o+9] << 16) | (tbl[o+10] << 8) | tbl[o+11];
+				let t_in  = (tbl[o+12] << 24) | (tbl[o+13] << 16) | (tbl[o+14] << 8) | tbl[o+15];
+				let fp_out = (f_out >> 28) & 0xf, fv_out = (f_out >> 15) & 0x1fff;
+				let fp_in  = (f_in >> 28) & 0xf,  fv_in  = (f_in >> 15) & 0x1fff;
+				let rem = (t_out >> 30) & 0x3;
+				let tp_out = (t_out >> 16) & 0xf, tv_out = (t_out >> 3) & 0x1fff;
+				let tp_in  = (t_in >> 16) & 0xf,  tv_in  = (t_in >> 3) & 0x1fff;
+				push(out, sprintf('  rule[%d]: filter(out_p=%d out_v=%d in_p=%d in_v=%d) -> remove=%d treat(out_p=%d out_v=%d in_p=%d in_v=%d)',
+						  r, fp_out, fv_out, fp_in, fv_in, rem, tp_out, tv_out, tp_in, tv_in));
+			}
+		}
+	}
+	return join('\n', out);
+}
+
 function diag_build_report(compact, full, unmasked) {
 	let lines = [];
 	let mode_name = compact ? 'compact-olt' : (full ? 'full' : 'standard');
@@ -2280,6 +2392,10 @@ function diag_build_report(compact, full, unmasked) {
 		sec(entry[0], r.output || r.error || '');
 	}
 
+	let vlan_summary = diag_decode_omci_vlans();
+	if (vlan_summary != '')
+		sec('OMCI VLAN Summary (ME 84 / ME 171)', vlan_summary);
+
 	if (diag_is_loaded()) {
 		diag_ensure_debugfs();
 		let diag_parts = [ trim(run_capture_argv([ '/usr/sbin/xpon-diag', 'status' ]) || '') ];
@@ -2298,6 +2414,14 @@ function diag_build_report(compact, full, unmasked) {
 
 	if (!compact) {
 		sec('ip -s link show', run_capture_argv([ '/sbin/ip', '-s', 'link', 'show' ]) || '');
+		let bvlan = run_capture_argv([ '/usr/sbin/bridge', 'vlan', 'show' ]) ||
+			    run_capture_argv([ '/sbin/bridge', 'vlan', 'show' ]);
+		if (bvlan)
+			sec('bridge vlan show', bvlan);
+		let tcq = run_capture_argv([ '/usr/sbin/tc', '-s', 'qdisc', 'show' ]) ||
+			  run_capture_argv([ '/sbin/tc', '-s', 'qdisc', 'show' ]);
+		if (tcq)
+			sec('tc -s qdisc show', tcq);
 		let ifs = run_capture_argv([ '/sbin/ifstatus', 'wan' ]);
 		if (ifs)
 			sec('ifstatus wan', ifs);
@@ -2350,8 +2474,8 @@ function build_diag_cli_spec(raw_cmd) {
 		let sub = rest[0];
 		if (sub != 'start' && sub != 'stop' && sub != 'status' &&
 		    sub != 'trace' && sub != 'snapshot' && sub != 'stats' &&
-		    sub != 'clear' && sub != 'reset' && sub != 'help' &&
-		    sub != '--help' && sub != '-h')
+		    sub != 'clear' && sub != 'reset' && sub != 'set' &&
+		    sub != 'help' && sub != '--help' && sub != '-h')
 			return { error: `unknown xpon-diag subcommand: ${sub}` };
 		let argv = [ '/usr/sbin/xpon-diag', sub ];
 		if (sub == 'start') {
@@ -2360,7 +2484,8 @@ function build_diag_cli_spec(raw_cmd) {
 				let opt = rest[j];
 				if (opt == '--monitor' || opt == '--dmesg' || opt == '--unmasked' || opt == '--no-dump') {
 					push(argv, opt);
-				} else if ((opt == '--ploam' || opt == '--omci') && j + 1 < length(rest) && match(rest[j + 1], /^[0-9]+$/)) {
+				} else if ((opt == '--ploam' || opt == '--omci' || opt == '--dump-max' || opt == '--buf-kb') &&
+					   j + 1 < length(rest) && match(rest[j + 1], /^[0-9]+$/)) {
 					push(argv, opt, rest[j + 1]);
 					j++;
 				} else {
@@ -2368,6 +2493,10 @@ function build_diag_cli_spec(raw_cmd) {
 				}
 				j++;
 			}
+		} else if (sub == 'set') {
+			if (length(rest) != 3 || index(DIAG_PARAMS, rest[1]) < 0 || !match(rest[2], /^[0-9]+$/))
+				return { error: 'usage: xpon-diag set <ploam_log|omci_log|omci_dump|omci_dump_max|dmesg_log|mask|monitor> <N>' };
+			push(argv, rest[1], rest[2]);
 		} else if (length(rest) > 1) {
 			return { error: `unexpected arguments for xpon-diag ${sub}` };
 		}
@@ -3022,9 +3151,11 @@ methods = {
 			ploam_log: -1,
 			omci_log: -1,
 			omci_dump: -1,
+			omci_dump_max: -1,
 			dmesg_log: -1,
 			mask: -1,
-			monitor: -1
+			monitor: -1,
+			buf_kb: -1
 		},
 		call: function(request) {
 			let act = request.args.action || '';
@@ -3077,16 +3208,43 @@ methods = {
 	},
 
 	diag_report: {
-		args: { compact: false, full: false, unmasked: false },
+		args: { compact: false, full: false },
 		call: function(request) {
 			return {
 				compact: !!request.args.compact,
 				full: !!request.args.full,
-				unmasked: !!request.args.unmasked,
+				unmasked: false,
 				content: diag_build_report(!!request.args.compact,
 							   !!request.args.full,
-							   !!request.args.unmasked)
+							   false)
 			};
+		}
+	},
+
+	diag_report_unmasked: {
+		args: { compact: false, full: false },
+		call: function(request) {
+			return {
+				compact: !!request.args.compact,
+				full: !!request.args.full,
+				unmasked: true,
+				content: diag_build_report(!!request.args.compact,
+							   !!request.args.full,
+							   true)
+			};
+		}
+	},
+
+	diag_pcap: {
+		args: {},
+		call: function() {
+			if (!diag_is_loaded())
+				return { loaded: false, packets: 0, size: 0, content_b64: '' };
+			diag_ensure_debugfs();
+			let trace = fs.readfile(`${DIAG_DBG_DIR}/trace`) || '';
+			let res = diag_build_pcap(trace);
+			res.loaded = true;
+			return res;
 		}
 	},
 
@@ -3102,7 +3260,7 @@ methods = {
 					output: join('\n', [
 						'Allowed read-only & diagnostic commands:',
 						'  xpon-report [--full | --compact] [--unmasked]',
-						'  xpon-diag   [start [--monitor] [--dmesg] [--unmasked] [--no-dump] [--ploam N] [--omci N] | stop | status | trace | snapshot | stats | clear]',
+						'  xpon-diag   [start [--monitor] [--dmesg] [--unmasked] [--no-dump] [--ploam N] [--omci N] [--dump-max N] [--buf-kb N] | set <param> <N> | stop | status | trace | snapshot | stats | clear]',
 						'  xponctl     [--json] <overview | status | hw | telemetry | history | crypto | ploam | tconts | gems | rules | unis | endpoints | links>',
 						'  xponctl     config list | config get <key> | omci status | omci services | omci mib list | omci mib show <cls> <ent> | epon status|links',
 						'  dmesg       [--xpon]',
@@ -3149,6 +3307,27 @@ const config_listener = event_bus?.listener('config.change', config_change);
 const config_poll = interval(CONFIG_POLL_MS, () => auto_apply('poll'));
 const history_poll = interval(HISTORY_POLL_MS, () => poll_telemetry_history());
 
+let boot_sec = null;
+for (let entry in uci_pon_devices(true)) {
+	let sec = entry.section || {};
+	if (sec.diag_boot == '1' || sec.diag_boot === true) {
+		boot_sec = sec;
+		break;
+	}
+}
+if (boot_sec && !diag_is_loaded()) {
+	diag_ensure_debugfs();
+	diag_load_module({
+		ploam_log: 0,
+		omci_log: 0,
+		omci_dump: 1,
+		omci_dump_max: 1980,
+		dmesg_log: 0,
+		mask: 1,
+		monitor: (boot_sec.diag_boot_monitor == '1' || boot_sec.diag_boot_monitor === true) ? 1 : 0,
+		buf_kb: int(boot_sec.diag_boot_buf_kb ?? '256', 10) ?? 256
+	});
+}
 auto_apply('startup');
 poll_telemetry_history();
 
