@@ -73,7 +73,13 @@ mask_stream() {
 	if [ "$UNMASKED" -eq 1 ]; then
 		cat
 	else
+		# OMCI PDUs carry the serial (ONU-G, also inside MIB upload) and
+		# provisioned credentials in clear. Keep the 8-byte header of every
+		# PDU, and the contents only of bridge, VLAN, GEM and T-CONT MEs.
 		sed -E \
+			-e 's/pdu=([0-9a-fA-F]{8}(002d|002f|0054|0082|00ab|0106|010a|010c|0115|0116|0119|0135|0136))/pdu:=\1/g' \
+			-e 's/(pdu=[0-9a-fA-F]{16})[0-9a-fA-F]+/\1<REDACTED>/g' \
+			-e 's/pdu:=/pdu=/g' \
 			-e "s/(option (serial|password|reg_id|loid|loid_password|pppoe_pass|key) ')[^']*'/\1<REDACTED>'/g" \
 			-e 's/("(serial|password|reg_id|loid|loid_password|pppoe_pass|key)": *")[^"]*"/\1<REDACTED>"/g' \
 			-e 's/(serial=|password=|reg_id=|loid=|loid_password=)[^[:space:],]+/\1<REDACTED>/g' \

@@ -2068,9 +2068,26 @@ function fmt_kv_obj(obj) {
 	return join('\n', lines);
 }
 
+/* Hide the attribute data of every ME that is not bridge/VLAN/GEM/T-CONT. */
+function mask_mib_text(text) {
+	let safe = [ 45, 47, 84, 130, 171, 262, 266, 268, 277, 278, 281, 309, 310 ];
+	return join('\n', map(split(text || '', '\n'), (line) => {
+		let m = match(line, /^([0-9]+)( +0x.* )([0-9a-fA-F]+)$/);
+		return (m && !(+m[1] in safe)) ? `${m[1]}${m[2]}<REDACTED>` : line;
+	}));
+}
+
 function mask_diag_text(text, unmasked) {
 	if (unmasked || !text)
 		return text || '';
+	/*
+	 * OMCI PDUs carry the serial (ONU-G, also inside MIB upload) and
+	 * provisioned credentials in clear. Keep the 8-byte header of every PDU,
+	 * and the contents only of bridge, VLAN, GEM and T-CONT MEs.
+	 */
+	text = replace(text, /pdu=([0-9a-fA-F]{8}(002d|002f|0054|0082|00ab|0106|010a|010c|0115|0116|0119|0135|0136))/g, 'pdu:=$1');
+	text = replace(text, /(pdu=[0-9a-fA-F]{16})[0-9a-fA-F]+/g, '$1<REDACTED>');
+	text = replace(text, /pdu:=/g, 'pdu=');
 	text = replace(text, /(option[[:space:]]+(serial|password|reg_id|loid|loid_password|pppoe_pass|key)[[:space:]]+')[^']*'/g, "$1<REDACTED>'");
 	text = replace(text, /("(serial|password|reg_id|loid|loid_password|pppoe_pass|key)":[[:space:]]*")[^"]*"/g, '$1<REDACTED>"');
 	text = replace(text, /((serial|password|reg_id|loid|loid_password)=)[^[:space:],]+/g, '$1<REDACTED>');
@@ -2389,6 +2406,8 @@ function diag_build_report(compact, full, unmasked) {
 
 	for (let entry in ctl_cmds) {
 		let r = diag_exec_xponctl(entry[1]);
+		if (!unmasked && entry[1][1] == 'mib')
+			r.output = mask_mib_text(r.output);
 		sec(entry[0], r.output || r.error || '');
 	}
 

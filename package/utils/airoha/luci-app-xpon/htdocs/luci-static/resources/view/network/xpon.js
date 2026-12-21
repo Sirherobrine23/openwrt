@@ -1132,6 +1132,11 @@ return view.extend({
 			return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 		}
 
+		var safePduClasses = [
+			'002d', '002f', '0054', '0082', '00ab', '0106', '010a',
+			'010c', '0115', '0116', '0119', '0135', '0136'
+		];
+
 		function redactSecrets(val) {
 			var secretKeys = {
 				serial: true, password: true, reg_id: true, loid: true,
@@ -1149,6 +1154,12 @@ return view.extend({
 				});
 				return out;
 			}
+			/* OMCI PDUs carry the serial and provisioned credentials in
+			 * clear; same rule as mask_diag_text() in xpon.agent. */
+			if (typeof val === 'string')
+				return val.replace(/(pdu=[0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]+)/gi, function(all, head, cls, inst) {
+					return safePduClasses.indexOf(cls.toLowerCase()) >= 0 ? all : head + cls + inst + '<REDACTED>';
+				});
 			return val;
 		}
 
