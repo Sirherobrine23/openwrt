@@ -1,0 +1,398 @@
+From f83a84dba6489abaa9c12228ffff3ffdb61d0e18 Mon Sep 17 00:00:00 2001
+From: Matheus Sampaio Queiroga <srherobrine20@gmail.com>
+Date: Mon, 21 Dec 2026 22:47:53 -0300
+Subject: [PATCH] increase bootm size on descompress to 100mib
+
+---
+ configs/an7552_nokia_g-1426g-c_defconfig             | 2 +-
+ configs/en751221_chinamobile_gs3101_defconfig        | 2 +-
+ configs/en751221_generic_defconfig                   | 2 +-
+ configs/en751221_genexis_platinum-4410_defconfig     | 2 +-
+ configs/en751221_huawei_hg2821t-u_defconfig          | 2 +-
+ configs/en751221_jiuzhou_en7526gt_defconfig          | 2 +-
+ configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig | 2 +-
+ configs/en751221_nokia_g140w-f_defconfig             | 2 +-
+ configs/en751221_smartfiber_xp8421-b_defconfig       | 2 +-
+ configs/en751221_tplink_archer-vr1200v-v2_defconfig  | 2 +-
+ configs/en751221_tplink_archer-xr500v-v1_defconfig   | 2 +-
+ configs/en751221_zyxel_pmg5617ga_defconfig           | 2 +-
+ configs/en751627_reference_defconfig                 | 2 +-
+ configs/en751627_zyxel-vmg8623-t50b_defconfig        | 2 +-
+ configs/en751627_zyxel_ex3301-t0_defconfig           | 2 +-
+ configs/en7523-askey-rtf8225vw_defconfig             | 2 +-
+ configs/en7523-genexis_pixly_r1_defconfig            | 2 +-
+ configs/en7523-mitrastar_gpt_2742gx4x5v6_defconfig   | 2 +-
+ configs/en7523-tplink_ex530v_v1_defconfig            | 2 +-
+ configs/en7523-tplink_xx230v_v1_defconfig            | 2 +-
+ configs/en7523-zyxel_px3321_t1_defconfig             | 2 +-
+ configs/en7528_dasan_h660gm-a-airtel_defconfig       | 2 +-
+ configs/en7528_dasan_h660gm-a-generic_defconfig      | 2 +-
+ configs/en7528_generic_defconfig                     | 2 +-
+ configs/en7528_jiofiber_jcow407_defconfig            | 2 +-
+ configs/en7528_jiofiber_jcow414_defconfig            | 2 +-
+ configs/en7528_reference_defconfig                   | 2 +-
+ configs/en7528_tplink_xc220_g3v_defconfig            | 2 +-
+ configs/en7580_quantum-c6500xk_defconfig             | 2 +-
+ configs/en7580_xgz030_defconfig                      | 2 +-
+ 30 files changed, 30 insertions(+), 30 deletions(-)
+
+diff --git a/configs/an7552_nokia_g-1426g-c_defconfig b/configs/an7552_nokia_g-1426g-c_defconfig
+--- a/configs/an7552_nokia_g-1426g-c_defconfig
++++ b/configs/an7552_nokia_g-1426g-c_defconfig
+@@ -10,7 +10,7 @@ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="an7552-nokia-g-1426g-c"
+ CONFIG_SYS_LOAD_ADDR=0x8a000000
+-CONFIG_SYS_BOOTM_LEN=0x4000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ # CONFIG_EFI_LOADER is not set
+ CONFIG_FIT=y
+diff --git a/configs/en751221_chinamobile_gs3101_defconfig b/configs/en751221_chinamobile_gs3101_defconfig
+--- a/configs/en751221_chinamobile_gs3101_defconfig
++++ b/configs/en751221_chinamobile_gs3101_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-chinamobile_gs3101"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_generic_defconfig b/configs/en751221_generic_defconfig
+--- a/configs/en751221_generic_defconfig
++++ b/configs/en751221_generic_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-generic"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_genexis_platinum-4410_defconfig b/configs/en751221_genexis_platinum-4410_defconfig
+--- a/configs/en751221_genexis_platinum-4410_defconfig
++++ b/configs/en751221_genexis_platinum-4410_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-genexis_platinum-4410"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_huawei_hg2821t-u_defconfig b/configs/en751221_huawei_hg2821t-u_defconfig
+--- a/configs/en751221_huawei_hg2821t-u_defconfig
++++ b/configs/en751221_huawei_hg2821t-u_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-huawei_hg2821t-u"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_jiuzhou_en7526gt_defconfig b/configs/en751221_jiuzhou_en7526gt_defconfig
+--- a/configs/en751221_jiuzhou_en7526gt_defconfig
++++ b/configs/en751221_jiuzhou_en7526gt_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-jiuzhou_en7526gt"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig b/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig
+--- a/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig
++++ b/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-mitrastar_gpt-2741gnac-n1"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_nokia_g140w-f_defconfig b/configs/en751221_nokia_g140w-f_defconfig
+--- a/configs/en751221_nokia_g140w-f_defconfig
++++ b/configs/en751221_nokia_g140w-f_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-nokia_g140w-f"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_smartfiber_xp8421-b_defconfig b/configs/en751221_smartfiber_xp8421-b_defconfig
+--- a/configs/en751221_smartfiber_xp8421-b_defconfig
++++ b/configs/en751221_smartfiber_xp8421-b_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-smartfiber_xp8421-b"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_tplink_archer-vr1200v-v2_defconfig b/configs/en751221_tplink_archer-vr1200v-v2_defconfig
+--- a/configs/en751221_tplink_archer-vr1200v-v2_defconfig
++++ b/configs/en751221_tplink_archer-vr1200v-v2_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-tplink_archer-vr1200v-v2"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751221_tplink_archer-xr500v-v1_defconfig b/configs/en751221_tplink_archer-xr500v-v1_defconfig
+--- a/configs/en751221_tplink_archer-xr500v-v1_defconfig
++++ b/configs/en751221_tplink_archer-xr500v-v1_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-tplink_archer-xr500v-v1"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=450000000
+diff --git a/configs/en751221_zyxel_pmg5617ga_defconfig b/configs/en751221_zyxel_pmg5617ga_defconfig
+--- a/configs/en751221_zyxel_pmg5617ga_defconfig
++++ b/configs/en751221_zyxel_pmg5617ga_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-zyxel_pmg5617ga"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=150000000
+diff --git a/configs/en751627_reference_defconfig b/configs/en751627_reference_defconfig
+--- a/configs/en751627_reference_defconfig
++++ b/configs/en751627_reference_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751627-reference"
+-CONFIG_SYS_BOOTM_LEN=0x08000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN751627=y
+diff --git a/configs/en751627_zyxel-vmg8623-t50b_defconfig b/configs/en751627_zyxel-vmg8623-t50b_defconfig
+--- a/configs/en751627_zyxel-vmg8623-t50b_defconfig
++++ b/configs/en751627_zyxel-vmg8623-t50b_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751627-zyxel_vmg8623-t50b"
+-CONFIG_SYS_BOOTM_LEN=0x08000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN751627=y
+diff --git a/configs/en751627_zyxel_ex3301-t0_defconfig b/configs/en751627_zyxel_ex3301-t0_defconfig
+--- a/configs/en751627_zyxel_ex3301-t0_defconfig
++++ b/configs/en751627_zyxel_ex3301-t0_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751627-zyxel_ex3301-t0"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN751627=y
+diff --git a/configs/en7523-askey-rtf8225vw_defconfig b/configs/en7523-askey-rtf8225vw_defconfig
+--- a/configs/en7523-askey-rtf8225vw_defconfig
++++ b/configs/en7523-askey-rtf8225vw_defconfig
+@@ -9,7 +9,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-askey-rtf8225vw"
+-CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x81800000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ CONFIG_FIT=y
+diff --git a/configs/en7523-genexis_pixly_r1_defconfig b/configs/en7523-genexis_pixly_r1_defconfig
+--- a/configs/en7523-genexis_pixly_r1_defconfig
++++ b/configs/en7523-genexis_pixly_r1_defconfig
+@@ -9,7 +9,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-genexis_pixly_r1"
+-CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x81800000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ CONFIG_FIT=y
+diff --git a/configs/en7523-mitrastar_gpt_2742gx4x5v6_defconfig b/configs/en7523-mitrastar_gpt_2742gx4x5v6_defconfig
+--- a/configs/en7523-mitrastar_gpt_2742gx4x5v6_defconfig
++++ b/configs/en7523-mitrastar_gpt_2742gx4x5v6_defconfig
+@@ -9,7 +9,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-mitrastar_gpt_2742gx4x5v6"
+-CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x81800000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ CONFIG_FIT=y
+diff --git a/configs/en7523-tplink_ex530v_v1_defconfig b/configs/en7523-tplink_ex530v_v1_defconfig
+--- a/configs/en7523-tplink_ex530v_v1_defconfig
++++ b/configs/en7523-tplink_ex530v_v1_defconfig
+@@ -9,7 +9,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-tplink-ex530v_v1"
+-CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x81800000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ CONFIG_FIT=y
+diff --git a/configs/en7523-tplink_xx230v_v1_defconfig b/configs/en7523-tplink_xx230v_v1_defconfig
+--- a/configs/en7523-tplink_xx230v_v1_defconfig
++++ b/configs/en7523-tplink_xx230v_v1_defconfig
+@@ -9,7 +9,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-tplink-xx230v_v1"
+-CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x81800000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ CONFIG_FIT=y
+diff --git a/configs/en7523-zyxel_px3321_t1_defconfig b/configs/en7523-zyxel_px3321_t1_defconfig
+--- a/configs/en7523-zyxel_px3321_t1_defconfig
++++ b/configs/en7523-zyxel_px3321_t1_defconfig
+@@ -9,7 +9,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-zyxel_px3321_t1"
+-CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x81800000
+ CONFIG_BUILD_TARGET="u-boot.bin"
+ CONFIG_FIT=y
+diff --git a/configs/en7528_dasan_h660gm-a-airtel_defconfig b/configs/en7528_dasan_h660gm-a-airtel_defconfig
+--- a/configs/en7528_dasan_h660gm-a-airtel_defconfig
++++ b/configs/en7528_dasan_h660gm-a-airtel_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-dasan_h660gm-a-airtel"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7528_dasan_h660gm-a-generic_defconfig b/configs/en7528_dasan_h660gm-a-generic_defconfig
+--- a/configs/en7528_dasan_h660gm-a-generic_defconfig
++++ b/configs/en7528_dasan_h660gm-a-generic_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-dasan_h660gm-a-generic"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7528_generic_defconfig b/configs/en7528_generic_defconfig
+--- a/configs/en7528_generic_defconfig
++++ b/configs/en7528_generic_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-generic"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7528_jiofiber_jcow407_defconfig b/configs/en7528_jiofiber_jcow407_defconfig
+--- a/configs/en7528_jiofiber_jcow407_defconfig
++++ b/configs/en7528_jiofiber_jcow407_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-jiofiber_jcow407"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7528_jiofiber_jcow414_defconfig b/configs/en7528_jiofiber_jcow414_defconfig
+--- a/configs/en7528_jiofiber_jcow414_defconfig
++++ b/configs/en7528_jiofiber_jcow414_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-jiofiber_jcow414"
+-CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7528_reference_defconfig b/configs/en7528_reference_defconfig
+--- a/configs/en7528_reference_defconfig
++++ b/configs/en7528_reference_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-reference"
+-CONFIG_SYS_BOOTM_LEN=0x08000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7528_tplink_xc220_g3v_defconfig b/configs/en7528_tplink_xc220_g3v_defconfig
+--- a/configs/en7528_tplink_xc220_g3v_defconfig
++++ b/configs/en7528_tplink_xc220_g3v_defconfig
+@@ -4,7 +4,7 @@ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-tplink-xc220-g3v"
+-CONFIG_SYS_BOOTM_LEN=0x08000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_ARCH_ECONET=y
+ CONFIG_TARGET_EN7528=y
+diff --git a/configs/en7580_quantum-c6500xk_defconfig b/configs/en7580_quantum-c6500xk_defconfig
+--- a/configs/en7580_quantum-c6500xk_defconfig
++++ b/configs/en7580_quantum-c6500xk_defconfig
+@@ -3,7 +3,7 @@ CONFIG_SKIP_LOWLEVEL_INIT=y
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7580-quantum_c6500xk"
+-CONFIG_SYS_BOOTM_LEN=0x10000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_DEBUG_UART_BASE=0xbfbf0000
+ CONFIG_DEBUG_UART_CLOCK=1843200
+diff --git a/configs/en7580_xgz030_defconfig b/configs/en7580_xgz030_defconfig
+--- a/configs/en7580_xgz030_defconfig
++++ b/configs/en7580_xgz030_defconfig
+@@ -3,7 +3,7 @@ CONFIG_SKIP_LOWLEVEL_INIT=y
+ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7580-xgz030"
+-CONFIG_SYS_BOOTM_LEN=0x10000000
++CONFIG_SYS_BOOTM_LEN=0x6400000
+ CONFIG_SYS_LOAD_ADDR=0x82000000
+ CONFIG_DEBUG_UART_BASE=0xbfbf0000
+ CONFIG_DEBUG_UART_CLOCK=1843200
