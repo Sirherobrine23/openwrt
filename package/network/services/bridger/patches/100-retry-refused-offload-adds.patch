@@ -1,0 +1,39 @@
+From: idiazraz <100824525+idiazraz@users.noreply.github.com>
+Subject: [PATCH] flow: retry refused hardware offload adds
+
+A flow's hardware add is tried once, when the flow is created. If every
+device refuses it (e.g. while the offload device or the GPON service is
+not ready yet at boot), the flow stays in software, and a flow with
+steady traffic never idles out to be re-created. On a GN630V bridging
+PPPoE this left the upstream flow (lan1 -> pon0.499) on the CPU after
+boot while the downstream one was offloaded. Retry the add for flows
+that are not offloaded every 10 s from the update timer.
+---
+--- a/flow.c
++++ b/flow.c
+@@ -235,8 +235,10 @@
+ 	struct bridger_flow *flow, *tmp;
+ 	struct fdb_entry *f;
+ 	struct device *dev;
++	static unsigned int tick;
+ 
+ 	device_reset_offload_update();
++	tick++;
+ 
+ 	avl_for_each_element(&devices, dev, node) {
+ 		if (!dev->br)
+@@ -250,6 +252,14 @@
+ 		avl_delete(&sorted_flows, &flow->sort_node);
+ 		bridger_bpf_flow_update(flow);
+ 		bridger_nl_flow_offload_update(flow);
++		/*
++		 * A hardware add refused once (e.g. while the offload device
++		 * was not ready at boot) is not retried, and a busy flow never
++		 * idles out to be re-created: retry every 10 s.
++		 */
++		if (!flow->offload_ifindex && !(tick % 10) &&
++		    !flow->fdb_in->dev->br && !flow->fdb_out->dev->br)
++			bridger_nl_flow_offload_add(flow);
+ 		bridger_ewma(&flow->avg_packets, flow->cur_packets);
+ 		avl_insert(&sorted_flows, &flow->sort_node);
+ 
