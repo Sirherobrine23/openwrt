@@ -29,7 +29,7 @@ define Device/FitImage
   KERNEL = kernel-bin | gzip | \
     fit gzip $$(KDIR)/image-$$(DEVICE_DTS).dtb
   KERNEL_INITRAMFS = kernel-bin | gzip | \
-    fit gzip $$(KDIR)/image-$$(DEVICE_DTS).dtb
+    fit gzip $$(KDIR)/image-$$(DEVICE_DTS).dtb with-initrd
 endef
 
 define Device/FitImageLzma

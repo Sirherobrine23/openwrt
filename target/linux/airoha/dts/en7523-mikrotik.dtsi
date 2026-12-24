@@ -58,20 +58,14 @@
 			gpios = <&pinctrl 0 GPIO_ACTIVE_HIGH>;
 		};
 	};
+};
 
-	usb_vbus_regulator: regulator-usb-vbus {
-		compatible = "regulator-fixed";
-		regulator-name = "usb_vbus";
-		regulator-min-microvolt = <5000000>;
-		regulator-max-microvolt = <5000000>;
-		gpios = <&pinctrl 3 GPIO_ACTIVE_LOW>;
-		regulator-boot-on;
-	};
+&reg_5v {
+	gpios = <&pinctrl 3 GPIO_ACTIVE_LOW>;
 };
 
 &usb0 {
 	status = "okay";
-	vbus-supply = <&usb_vbus_regulator>;
 };
 
 &i2c0 {
