@@ -1725,16 +1725,16 @@ function apply_uci_entry(entry, target_override) {
 	return { success: true, section: entry.name, dev_id: dev.dev_id, netdev: dev.netdev || '', applied };
 }
 
-function refresh_applied_signature(section_name, success) {
-	let entries = uci_pon_devices(true);
-	for (let entry in entries) {
-		if (section_name != null && entry.name != section_name)
-			continue;
-		let sig = config_signature(entry);
-		last_config_signatures[entry.name] = sig;
-		if (success)
-			last_applied_signatures[entry.name] = sig;
-	}
+function apply_entry(entry, target_override) {
+	/* Taken before the apply: a commit made while it runs must still differ
+	 * from the applied signature, or it would never reach the kernel. */
+	let sig = config_signature(entry);
+	let result = apply_uci_entry(entry, target_override);
+
+	last_config_signatures[entry.name] = sig;
+	if (result.success)
+		last_applied_signatures[entry.name] = sig;
+	return result;
 }
 
 function auto_apply(trigger) {
@@ -1766,12 +1766,9 @@ function auto_apply(trigger) {
 				continue;
 		}
 
-		last_config_signatures[name] = sig;
 		retry_polls_by_dev[name] = 0;
 
-		let result = apply_uci_entry(entry, null);
-		refresh_applied_signature(name, result.success);
-
+		let result = apply_entry(entry, null);
 		if (!result.success)
 			warn(`xpon.agent: automatic UCI apply failed for ${name} during ${trigger}: ` +
 			     `${result.operation}: ${result.error}\n`);
@@ -3078,7 +3075,6 @@ methods = {
 				if (entry) {
 					uci.set('xpon', entry.name, 'veip_slot', res.slot_hex);
 					uci.commit('xpon');
-					refresh_applied_signature(entry.name, true);
 				}
 				res.applied = true;
 			}
@@ -3131,8 +3127,7 @@ methods = {
 					return reply_error(request, xpon_failure('resolve xPON device'));
 				let entry = uci_device_entry_for_dev(dev, true) ||
 					    { name: dev.name || `xpon${dev.dev_id ?? 0}`, section: {}, target, legacy: false };
-				let res = apply_uci_entry(entry, target);
-				refresh_applied_signature(entry.name, res.success);
+				let res = apply_entry(entry, target);
 				if (!res.success)
 					return reply_error(request, res);
 				return res;
@@ -3143,8 +3138,7 @@ methods = {
 				return { success: true, applied: [], devices: [] };
 			let results = [];
 			for (let entry in entries) {
-				let res = apply_uci_entry(entry, null);
-				refresh_applied_signature(entry.name, res.success);
+				let res = apply_entry(entry, null);
 				if (!res.success)
 					return reply_error(request, res);
 				push(results, res);

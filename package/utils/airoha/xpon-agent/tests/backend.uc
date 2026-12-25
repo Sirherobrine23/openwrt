@@ -36,6 +36,28 @@ api.apply.call(request());
 check(pon.config['2'] == 'TPLG11223344' && pon.config['3'] == 'TEST',
 	'explicit vendor_id survives a serial number change');
 
+/* uci returns copies, so a commit made meanwhile replaces the section. */
+function commit(values) {
+	config.pon_devices.xpon0 = { ...config.pon_devices.xpon0, ...values };
+}
+function commit_during_apply(values) {
+	pon.on_config_set = () => {
+		pon.on_config_set = null;
+		commit(values);
+	};
+}
+commit({ equipment_id: 'FIRST' });
+commit_during_apply({ equipment_id: 'SECOND' });
+timers[0]();
+timers[0]();
+check(pon.config['8'] == 'SECOND', 'commit during an automatic apply is not lost');
+
+commit({ equipment_id: 'THIRD' });
+commit_during_apply({ equipment_id: 'FOURTH' });
+api.apply.call(request());
+timers[0]();
+check(pon.config['8'] == 'FOURTH', 'commit during a requested apply is not lost');
+
 let ov = api.overview.call(request());
 check(ov.device.tech_name == 'gpon' && ov.state.carrier == true,
 	'overview reports decorated device and state');
@@ -120,9 +142,12 @@ check(vscan.detected == true && vscan.slot == 4 && vscan.slot_hex == '0x04' &&
       vscan.port_hex == '0x0401' && vscan.confidence == 'datapath' && vscan.applied == false,
 	'veip_scan prefers datapath VEIP references over seeded ME 329');
 
+commit({ equipment_id: 'FIFTH' });
 let vapply = api.veip_scan.call(request({ apply: true }));
 check(vapply.applied == true && pon.config['22'] == 4 && config.pon_devices.xpon0.veip_slot == '0x04',
 	'veip_scan apply updates kernel key 22 and persists UCI veip_slot');
+timers[0]();
+check(pon.config['8'] == 'FIFTH', 'veip_scan apply leaves other pending changes to the poll');
 
 config.pon_devices.xpon0.veip_slot = '0x010a';
 api.apply.call(request());

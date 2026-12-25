@@ -143,6 +143,8 @@ export function config_set(target, key, value) {
 	/* Like the kernel: a serial number also sets the vendor ID. */
 	if (key == 2)
 		data.config['3'] = substr(value, 0, 4);
+	if (data.on_config_set)
+		data.on_config_set(key, value);
 	push(data.writes, { target, key, value });
 	return true;
 }
