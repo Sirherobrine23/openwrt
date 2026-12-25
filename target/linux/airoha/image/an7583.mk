@@ -80,3 +80,14 @@ define Device/nokia_xg-040g-mf-ubi
   ARTIFACTS := bl31-uboot.fip preloader.bin
 endef
 TARGET_DEVICES += nokia_xg-040g-mf-ubi
+
+define Device/vsol_v2902a-s
+  $(call Device/FitImageLzma)
+  DEVICE_VENDOR := VSOL
+  DEVICE_MODEL := V2902A-S (XG / XGS)
+  DEVICE_DTS := an7583-vsol-v2902a-s
+  KERNEL_INITRAMFS := kernel-bin | lzma | \
+	fit lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb with-initrd
+  KERNEL_INITRAMFS_SUFFIX := -uImage.itb
+endef
+TARGET_DEVICES += vsol_v2902a-s
