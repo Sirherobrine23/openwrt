@@ -1701,6 +1701,10 @@ function apply_uci_entry(entry, target_override) {
 			return xpon_failure(`apply ${spec.name}`);
 		}
 		push(applied, spec.name);
+		/* The kernel takes the vendor ID from the new serial number, so the
+		 * value read above is stale: write an explicit vendor_id again. */
+		if (spec.name == 'serial')
+			delete current['vendor-id'];
 	}
 
 	if (dev.is_ieee) {

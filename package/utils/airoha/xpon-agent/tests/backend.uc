@@ -28,6 +28,14 @@ let before = length(pon.writes);
 api.apply.call(request());
 check(length(pon.writes) == before, 'repeated apply is idempotent');
 
+/* The kernel takes the vendor ID from every new serial number. */
+config.pon_devices.xpon0.vendor_id = 'TEST';
+api.apply.call(request());
+config.pon_devices.xpon0.serial = 'TPLG11223344';
+api.apply.call(request());
+check(pon.config['2'] == 'TPLG11223344' && pon.config['3'] == 'TEST',
+	'explicit vendor_id survives a serial number change');
+
 let ov = api.overview.call(request());
 check(ov.device.tech_name == 'gpon' && ov.state.carrier == true,
 	'overview reports decorated device and state');
