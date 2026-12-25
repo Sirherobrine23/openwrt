@@ -66,15 +66,6 @@
 		};
 	};
 
-	reg_3p3v: regulator-3p3v {
-		compatible = "regulator-fixed";
-		regulator-always-on;
-		regulator-boot-on;
-		regulator-max-microvolt = <3300000>;
-		regulator-min-microvolt = <3300000>;
-		regulator-name = "fixed-3.3V";
-	};
-
 	reg_usb_5v: regulator-usb-5v {
 		compatible = "regulator-fixed";
 		enable-active-high;
