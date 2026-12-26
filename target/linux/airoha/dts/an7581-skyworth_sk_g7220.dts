@@ -4,7 +4,7 @@
 #include <dt-bindings/input/input.h>
 
 #include "an7581.dtsi"
-#include "an7581-npu-mt7996.dtsi"
+#include "an7581-npu-mt7992.dtsi"
 
 / {
 	model = "Skyworth SK-G7220";
@@ -24,7 +24,7 @@
 
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x0 0x10000000>;
+		reg = <0x0 0x80000000 0x0 0x40000000>;
 	};
 
 	leds {
@@ -188,22 +188,26 @@
 				#address-cells = <1>;
 				#size-cells = <1>;
 
-				macaddr: macaddr@4f100 {
+				macaddr: macaddr@0 {
 					reg = <0x000000 0x11>;
 					compatible = "mac-base";
 					#nvmem-cell-cells = <1>;
 				};
 
-				eeprom: eeprom@80000 {
-					reg = <0x040000 0x1000>;
+				eeprom: eeprom@40000 {
+					reg = <0x040000 0x15c000>;
 				};
 
-				bob_calibration: bob_calibration@c0000 {
+				bob_calibration: bob_calibration@260000 {
 					reg = <0x260000 0xff>;
 				};
 			};
 		};
 	};
+};
+
+&npu {
+	status = "okay";
 };
 
 &eth {
@@ -233,6 +237,9 @@
 
 &xpon_phy {
 	status = "okay";
+
+	/* The EN7571 LOS line reads high with light present. */
+	airoha,rx-sd-inverted;
 };
 
 &xpon {
@@ -258,9 +265,6 @@
 	status = "okay";
 };
 
-&pcie2 {
-	status = "okay";
-};
 
 &pcie1_slot1 {
 	mt7992@0,0 {
@@ -289,12 +293,6 @@
 			nvmem-cell-names = "mac-address";
 		};
 
-		band@2 {
-			/* 6 GHz */
-			reg = <2>;
-			nvmem-cells = <&macaddr 3>;
-			nvmem-cell-names = "mac-address";
-		};
 	};
 };
 
