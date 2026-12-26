@@ -1,3 +1,12 @@
+define Device/iskratel_innbox-u92-lite
+  $(Device/EconetUbi)
+  DEVICE_VENDOR := Iskratel
+  DEVICE_MODEL := Innbox U92-Lite
+  DEVICE_PACKAGES += hostapd-mbedtls wpa-supplicant-mbedtls \
+                     kmod-mt7915e kmod-mt7915-firmware airoha-xdsl-app
+endef
+TARGET_DEVICES += iskratel_innbox-u92-lite
+
 define Device/zyxel_ex3301-t0
   $(Device/EconetUbi)
   DEVICE_VENDOR := Zyxel

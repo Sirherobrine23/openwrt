@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/dts-v1/;
+
+#include "en751627.dtsi"
+
+/ {
+	model = "Iskratel Innbox U92-Lite";
+	compatible = "iskratel,innbox-u92-lite", "econet,en751627";
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x20000000>;
+	};
+
+	chosen {
+		stdout-path = "/serial@1fbf0000:115200";
+		bootargs = "console=ttyS0,115200 earlycon";
+	};
+};
+
+&spi0 {
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <2>;
+	};
+};
+
+&usb0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&pcie0_slot0 {
+	mt7615e@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		// nvmem-cells = <&eeprom>, <&precal_data>;
+		// nvmem-cell-names = "eeprom", "precal";
+
+		// 2.4 GHz
+		band@0 {
+			reg = <0>;
+			// nvmem-cells = <&macaddr 0>;
+			// nvmem-cell-names = "mac-address";
+		};
+
+		// 5 GHz
+		band@1 {
+			reg = <1>;
+			// nvmem-cells = <&macaddr 2>;
+			// nvmem-cell-names = "mac-address";
+		};
+	};
+};
+
+&eth {
+	status = "okay";
+};
+
+&gdm1 {
+	status = "okay";
+
+	// nvmem-cells = <&macaddr 0>;
+	// nvmem-cell-names = "mac-address";
+};
+
+&xdsl {
+	status = "okay";
+
+	// nvmem-cells = <&macaddr 0>;
+	// nvmem-cell-names = "mac-address";
+};
+
+&switch {
+	status = "okay";
+};
+
+&gsw_port0 {
+	status = "okay";
+
+	label = "lan4";
+};
+
+&gsw_port1 {
+	status = "okay";
+
+	label = "lan3";
+};
+
+&gsw_port2 {
+	status = "okay";
+
+	label = "lan2";
+};
+
+&gsw_port3 {
+	status = "okay";
+
+	label = "lan1";
+};
+
+&gsw_port4 {
+	status = "okay";
+
+	label = "wan";
+};
+
+&gsw_phy0 {
+	status = "okay";
+};
+
+&gsw_phy1 {
+	status = "okay";
+};
+
+&gsw_phy2 {
+	status = "okay";
+};
+
+&gsw_phy3 {
+	status = "okay";
+};
+
+&gsw_phy4 {
+	status = "okay";
+};
+
+&gsw_phy0_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp1_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy1_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp2_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy2_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp3_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy3_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp4_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy4_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp5_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_WAN;
+};
