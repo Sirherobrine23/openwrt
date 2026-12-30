@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/dts-v1/;
+
+#include "en751627.dtsi"
+
+/ {
+	model = "Iskratel Innbox U92-Lite";
+	compatible = "iskratel,innbox-u92-lite", "econet,en751627";
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x20000000>;
+	};
+
+	chosen {
+		rootdisk = <&firmware>;
+		stdout-path = "/serial@1fbf0000:115200";
+		bootargs = "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait";
+	};
+};
+
+/*
+old maping:
+	0x00000000-0x00040000 : "bootloader" (mac: 0x0000FF48)
+	0x00040000-0x00080000 : "romfile"
+	0x00080000-0x02880000 : "tclinux"
+	0x02880000-0x05080000 : "tclinux_slave"
+	0x05080000-0x05180000 : "config"
+	0x05180000-0x05280000 : "Equip"
+	0x05280000-0x05380000 : "WlanE2pData"
+	0x05380000-0x05480000 : "bootEnv"
+	0x05480000-0x05580000 : "VoiceLog"
+	0x05580000-0x05680000 : "SystemLog"
+	0x05680000-0x05880000 : "SaaS"
+	0x05880000-0x07180000 : "LxC"
+	0x0ea80000-0x0eba0000 : "reservearea" => art (0x120000)
+
+new maping:
+	0x00000000-0x00100000 : Loader
+	0x00100000-           : UBI (uboot bootloader + uboot env{1,2} + ART (misc part) + fit (firmware))
+*/
+&spi0 {
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <2>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			all@0 {
+				label = "all";
+				reg = <0x000000 0x000000>;
+				read-only;
+			};
+
+			partition@0 {
+				label = "loader";
+				reg = <0x000000 0x100000>;
+				read-only;
+			};
+
+			partition@100000 {
+				label = "ubi";
+				compatible = "linux,ubi";
+				reg = <0x100000 0x000000>;
+
+				volumes {
+					ubi-volume-ubootenv {
+						volname = "ubootenv";
+						nvmem-layout {
+							compatible = "u-boot,env-redundant-bool";
+							env-size = <0x4000>;
+						};
+					};
+
+					ubi-volume-ubootenv2 {
+						volname = "ubootenv2";
+						nvmem-layout {
+							compatible = "u-boot,env-redundant-bool";
+							env-size = <0x4000>;
+
+							macaddr: ethaddr {
+								#nvmem-cell-cells = <1>;
+							};
+						};
+					};
+
+					ubi-volume-reserver {
+						volname = "art";
+						read-only;
+
+						nvmem-layout {
+							compatible = "fixed-layout";
+							#address-cells = <1>;
+							#size-cells = <1>;
+
+							// eeprom: eeprom@20000 {
+							// 	reg = <0x20000 0x400>;
+							// };
+
+							// precal_data: precal@21000 {
+							// 	reg = <0x21000 0x9000>;
+							// };
+						};
+					};
+
+					firmware: ubi-volume-firmware {
+						volname = "fit";
+						compatible = "denx,uimage";
+					};
+				};
+			};
+		};
+	};
+};
+
+&usb0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&pcie0_slot0 {
+	mt7615e@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		// nvmem-cells = <&eeprom>, <&precal_data>;
+		// nvmem-cell-names = "eeprom", "precal";
+
+		// 2.4 GHz
+		band@0 {
+			reg = <0>;
+			nvmem-cells = <&macaddr 0>;
+			nvmem-cell-names = "mac-address";
+		};
+
+		// 5 GHz
+		band@1 {
+			reg = <1>;
+			nvmem-cells = <&macaddr 2>;
+			nvmem-cell-names = "mac-address";
+		};
+	};
+};
+
+/* Driver tested in Zyxel VMG8623-T50B, is same chips, needs test	 */
+/*
+&voice_bus {
+	status = "okay";
+
+	airoha,pinctrl-state = "pcm1";
+};
+
+&pcm0 {
+	status = "okay";
+
+	airoha,dma-channel-mask = <0x03>;
+	airoha,pcm-swap-samples = <0x0>;
+};
+
+&isi0 {
+	status = "okay";
+
+	proslic0: proslic@0 {
+		compatible = "silabs,si3228x";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		spi-cpha;
+		spi-cpol;
+
+		airoha,pcm = <&pcm0>;
+		airoha,pcm-channels = <0 1>;
+	};
+};
+*/
+
+&eth {
+	status = "okay";
+};
+
+&gdm1 {
+	status = "okay";
+
+	nvmem-cells = <&macaddr 0>;
+	nvmem-cell-names = "mac-address";
+};
+
+&xdsl {
+	status = "okay";
+
+	nvmem-cells = <&macaddr 0>;
+	nvmem-cell-names = "mac-address";
+};
+
+&switch {
+	status = "okay";
+};
+
+&gsw_port0 {
+	status = "okay";
+
+	label = "lan4";
+};
+
+&gsw_port1 {
+	status = "okay";
+
+	label = "lan3";
+};
+
+&gsw_port2 {
+	status = "okay";
+
+	label = "lan2";
+};
+
+&gsw_port3 {
+	status = "okay";
+
+	label = "lan1";
+};
+
+&gsw_port4 {
+	status = "okay";
+
+	label = "wan";
+};
+
+&gsw_phy0 {
+	status = "okay";
+};
+
+&gsw_phy1 {
+	status = "okay";
+};
+
+&gsw_phy2 {
+	status = "okay";
+};
+
+&gsw_phy3 {
+	status = "okay";
+};
+
+&gsw_phy4 {
+	status = "okay";
+};
+
+&gsw_phy0_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp1_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy1_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp2_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy2_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp3_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy3_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp4_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_LAN;
+};
+
+&gsw_phy4_led0 {
+	status = "okay";
+	pinctrl-0 = <&swp5_led0>;
+	color = <LED_COLOR_ID_GREEN>;
+	function = LED_FUNCTION_WAN;
+};

@@ -10,7 +10,9 @@ board=$(board_name)
 
 # Switch
 case "$board" in
+iskratel,innbox-u92-lite|\
 zyxel,vmg8623-t50b)
+  ucidef_set_led_netdev "wan" "wan" "mt7530-0:08:green:lan" "wan" "link"
   ucidef_set_led_netdev "lan1" "lan1" "mt7530-0:09:green:lan" "lan1" "link"
   ucidef_set_led_netdev "lan2" "lan2" "mt7530-0:0a:green:lan" "lan2" "link"
   ucidef_set_led_netdev "lan3" "lan3" "mt7530-0:0b:green:lan" "lan3" "link"

@@ -349,6 +349,16 @@ define U-Boot/en7528_jiofiber_jcow407
 endef
 UBOOT_TARGETS += en7528_jiofiber_jcow407
 
+define U-Boot/en751627_iskratel_innbox-u92-lite
+  NAME:=Iskratel Innbox U92-Lite
+  UBOOT_IMAGE:=u-boot.bin
+  UBOOT_CONFIG:=en751627_iskratel_innbox_u92_lite
+  BUILD_SUBTARGET:=en751627
+  BUILD_DEVICES:=iskratel_innbox-u92-lite
+  DEPENDS:=+TARGET_airoha_en751627:airoha-dramc
+endef
+UBOOT_TARGETS += en751627_iskratel_innbox-u92-lite
+
 define U-Boot/en751627_zyxel_vmg8623-t50b
   NAME:=Zyxel VMG8623-T50B
   UBOOT_IMAGE:=u-boot.bin
