@@ -6,6 +6,16 @@ PKG_RELEASE:=1
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=
 
+
+ATF_AIROHA_DATE:=2026-12-29
+ATF_AIROHA_VERSION:=7f99d5b50847ee894304d7e0470f9299ce731b63
+ATF_AIROHA_SHORT:=7f99d5b5
+ATF_AIROHA_MIRROR_HASH:=5e8a987fcfcdaa07b54f52f7340a905c788e6fe19befe8f9ad3901acfe3dbdaf
+
+MBEDTLS_NAME:=mbedtls
+MBEDTLS_RELEASE:=3.6.8
+MBEDTLS_SOURCE:=$(MBEDTLS_NAME)-$(MBEDTLS_RELEASE)
+
 PKG_MAINTAINER:=Christian Marangi <ansuelsmth@gmail.com>
 
 PKG_BUILD_DEPENDS:=arm-trusted-firmware-tools/host arm-trusted-firmware-airoha/host
@@ -51,6 +61,14 @@ define Trusted-Firmware-A/bl1/Default
   ATF_STAGE:=bl1
 endef
 
+define Trusted-Firmware-A/an7552-bl1
+  $(call Trusted-Firmware-A/bl1/Default)
+  NAME:=Airoha AN7552 BL1
+  BUILD_SUBTARGET:=an7552
+  SOC:=AN7552
+  DEFAULT:=y
+endef
+
 define Trusted-Firmware-A/en7523-bl1
   $(call Trusted-Firmware-A/bl1/Default)
   NAME:=Airoha EN7523 BL1
@@ -63,6 +81,14 @@ define Trusted-Firmware-A/bl2/Default
   NAME:=Airoha BL2
   ARCH:=aarch32
   ATF_STAGE:=bl2
+endef
+
+define Trusted-Firmware-A/an7552-bl2
+  $(call Trusted-Firmware-A/bl2/Default)
+  NAME:=Airoha AN7552 BL21/BL2
+  BUILD_SUBTARGET:=an7552
+  SOC:=AN7552
+  DEFAULT:=y
 endef
 
 define Trusted-Firmware-A/an7581-bl2
@@ -96,6 +122,14 @@ define Trusted-Firmware-A/bl31/Default
   ATF_STAGE:=bl31
 endef
 
+define Trusted-Firmware-A/an7552-bl31
+  $(call Trusted-Firmware-A/bl31/Default)
+  NAME:=Airoha AN7552 BL31
+  BUILD_SUBTARGET:=an7552
+  SOC:=AN7552
+  DEFAULT:=y
+endef
+
 define Trusted-Firmware-A/an7581-bl31
   $(call Trusted-Firmware-A/bl31/Default)
   NAME:=Airoha AN7581 BL31
@@ -122,6 +156,7 @@ define Trusted-Firmware-A/en7523-bl31
 endef
 
 TFA_TARGETS:= \
+	an7552-bl1 an7552-bl2 an7552-bl31 \
 	an7581-bl2 an7581-bl31 \
 	an7583-bl2 an7583-bl31 \
 	en7523-bl1 en7523-bl2 en7523-bl31
@@ -142,7 +177,7 @@ EN7523_LDFLAGS_AARCH64:=$(EN7523_LDFLAGS) -Wl,--no-warn-rwx-segments
 TFA_MAKE_FLAGS= \
 	ARM32TOOLCHAIN_BASE=$(PKG_BUILD_DIR)/$(BL2_GCC_SOURCE)/bin/arm-none-eabi- \
 	$(if $(and $(filter bl2,$(ATF_STAGE)),$(filter EN7581 AN7583,$(SOC))),CROSS_COMPILE=$(PKG_BUILD_DIR)/$(BL2_GCC_SOURCE)/bin/arm-none-eabi-) \
-	$(if $(and $(filter bl31,$(ATF_STAGE)),$(filter EN7523,$(SOC))),CROSS_COMPILE=$(PKG_BUILD_DIR)/$(BL31_GCC_SOURCE)/bin/aarch64-none-elf-) \
+	$(if $(and $(filter bl31,$(ATF_STAGE)),$(filter EN7523 AN7552,$(SOC))),CROSS_COMPILE=$(PKG_BUILD_DIR)/$(BL31_GCC_SOURCE)/bin/aarch64-none-elf-) \
 	MBEDTLS_DIR=$(PKG_BUILD_DIR)/$(MBEDTLS_SOURCE) \
 	ARCH=$(ARCH) \
 	$(if $(filter aarch32,$(ARCH)),AARCH32_INSTRUCTION_SET=A32) \
@@ -151,10 +186,10 @@ TFA_MAKE_FLAGS= \
 	TCSUPPORT_BB_FIX_UNOPEN=1 \
 	$(TFA_SOC_FLAGS) \
 	TCSUPPORT_UBOOT=1 \
-	$(if $(or $(filter EN7523,$(SOC)),$(filter bl2,$(ATF_STAGE))),TCSUPPORT_BL2_OPTIMIZATION=1) \
-	$(if $(filter EN7523,$(SOC)),TCSUPPORT_UBI_SUPPORT=1) \
+	$(if $(or $(filter EN7523 AN7552,$(SOC)),$(filter bl2,$(ATF_STAGE))),TCSUPPORT_BL2_OPTIMIZATION=1) \
+	$(if $(filter EN7523 AN7552,$(SOC)),TCSUPPORT_UBI_SUPPORT=1) \
 	$(if $(filter EN7523,$(SOC)),BSP_CFLAGS="$(EN7523_BSP_CFLAGS)") \
-	$(if $(filter EN7523,$(SOC)),LDFLAGS="$(if $(filter aarch64,$(ARCH)),$(EN7523_LDFLAGS_AARCH64),$(EN7523_LDFLAGS))") \
+	$(if $(filter EN7523 AN7552,$(SOC)),LDFLAGS="$(if $(filter aarch64,$(ARCH)),$(EN7523_LDFLAGS_AARCH64),$(EN7523_LDFLAGS))") \
 	TOOLS_DIR=$(STAGING_DIR_HOST)/bin
 
 BL2_GCC_NAME:=arm-gnu-toolchain
@@ -187,11 +222,6 @@ else
 endif
 endef
 
-ATF_AIROHA_DATE:=2026-12-26
-ATF_AIROHA_VERSION:=a6378acfd50a28363d5a47aba19775cf625b4df0
-ATF_AIROHA_SHORT:=a6378acf
-ATF_AIROHA_MIRROR_HASH:=2e01b6a1877669cc98ac78a3e15ccfe67a83438114a91d8d760c793f1e236d6e
-
 define Download/atf-airoha
   SOURCE_DATE:=$(ATF_AIROHA_DATE)
   SOURCE_VERSION:=$(ATF_AIROHA_VERSION)
@@ -206,10 +236,6 @@ define Download/atf-airoha-host
   $(call Download/atf-airoha)
   FILE:=atf-airoha-host-$(subst -,.,$(ATF_AIROHA_DATE))~$(ATF_AIROHA_SHORT).tar.zst
 endef
-
-MBEDTLS_NAME:=mbedtls
-MBEDTLS_RELEASE:=3.6.8
-MBEDTLS_SOURCE:=$(MBEDTLS_NAME)-$(MBEDTLS_RELEASE)
 
 define Download/mbedtls
   FILE:=$(MBEDTLS_SOURCE).tar.bz2
@@ -245,9 +271,9 @@ define Build/Prepare
 		$(TAR) -C $(PKG_BUILD_DIR) -xf $(DL_DIR)/$(FILE)
 	)
 
-	# EN7523 is an AArch32 OpenWrt target, so building BL31 from source needs
-	# a bare-metal AArch64 compiler.
-	$(if $(and $(filter bl31,$(ATF_STAGE)),$(filter EN7523,$(SOC))),
+	# EN7523/AN7552 are AArch32 OpenWrt targets, so building BL31 from source
+	# needs a bare-metal AArch64 compiler.
+	$(if $(and $(filter bl31,$(ATF_STAGE)),$(filter EN7523 AN7552,$(SOC))),
 		$(eval $(call Download,bl31-toolchain))
 		$(TAR) -C $(PKG_BUILD_DIR) -xf $(DL_DIR)/$(FILE)
 	)
@@ -256,8 +282,10 @@ define Build/Prepare
 	$(eval $(call Download,atf-airoha))
 	$(TAR) -C $(PKG_BUILD_DIR) --strip-components=1 -xf $(DL_DIR)/$(FILE)
 
-	$(eval $(call Download,mbedtls))
-	$(TAR) -C $(PKG_BUILD_DIR) -xf $(DL_DIR)/$(FILE)
+	$(if $(filter bl2 bl31,$(ATF_STAGE)),
+		$(eval $(call Download,mbedtls))
+		$(TAR) -C $(PKG_BUILD_DIR) -xf $(DL_DIR)/$(FILE)
+	)
 	$(Build/Patch)
 endef
 
