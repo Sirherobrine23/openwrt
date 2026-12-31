@@ -406,3 +406,4 @@ new file mode 100644
 +bootmenu_2=Migrate to UBI (requires verified OEM backup and bootloader).=run format_ubi_part
 +bootmenu_3=Upgrade U-Boot.=run upgrade_uboot
 +bootmenu_4=Reboot.=reset
+

@@ -396,3 +396,4 @@ diff --git a/configs/en7580_xgz030_defconfig b/configs/en7580_xgz030_defconfig
  CONFIG_SYS_LOAD_ADDR=0x82000000
  CONFIG_DEBUG_UART_BASE=0xbfbf0000
  CONFIG_DEBUG_UART_CLOCK=1843200
+

@@ -1,0 +1,547 @@
+From d6e42c508c123b1d35f66bc479a08d35bab643c6 Mon Sep 17 00:00:00 2001
+From: Matheus Sampaio Queiroga <srherobrine20@gmail.com>
+Date: Thu, 31 Dec 2026 10:07:12 -0300
+Subject: [PATCH] airoha: update DRAM banks and add high mem mapping
+
+---
+ arch/mips/mach-econet/en751221/init.c              | 57 ++++++++++++++++++++--
+ arch/mips/mach-econet/en7528/init.c                | 28 ++++++++---
+ arch/mips/mach-econet/en7580/init.c                | 16 +++---
+ arch/mips/mach-econet/include/mach/en751221.h      | 14 +++---
+ arch/mips/mach-econet/include/mach/en751627.h      |  2 +-
+ arch/mips/mach-econet/include/mach/en7528.h        |  8 +--
+ arch/mips/mach-econet/include/mach/en7580.h        |  8 +--
+ configs/en751221_chinamobile_gs3101_defconfig      |  1 -
+ configs/en751221_generic_defconfig                 |  1 -
+ configs/en751221_genexis_platinum-4410_defconfig   |  1 -
+ configs/en751221_huawei_hg2821t-u_defconfig        |  1 -
+ configs/en751221_jiuzhou_en7526gt_defconfig        |  1 -
+ .../en751221_mitrastar_gpt-2741gnac-n1_defconfig   |  1 -
+ configs/en751221_nokia_g140w-f_defconfig           |  1 -
+ configs/en751221_nokia_g240g-e_defconfig           |  1 -
+ configs/en751221_reference_defconfig               |  1 -
+ configs/en751221_smartfiber_xp8421-b_defconfig     |  1 -
+ .../en751221_tplink_archer-vr1200v-v2_defconfig    |  1 -
+ configs/en751221_tplink_archer-xr500v-v1_defconfig |  1 -
+ configs/en751221_zyxel_pmg5617ga_defconfig         |  1 -
+ configs/en751627_reference_defconfig               |  1 -
+ configs/en751627_zyxel-vmg8623-t50b_defconfig      |  1 -
+ configs/en751627_zyxel_ex3301-t0_defconfig         |  1 -
+ configs/en7528_dasan_h660gm-a-airtel_defconfig     |  1 -
+ configs/en7528_dasan_h660gm-a-generic_defconfig    |  1 -
+ configs/en7528_generic_defconfig                   |  1 -
+ configs/en7528_jiofiber_jcow407_defconfig          |  1 -
+ configs/en7528_jiofiber_jcow414_defconfig          |  1 -
+ configs/en7528_reference_defconfig                 |  1 -
+ configs/en7528_tplink_xc220_g3v_defconfig          |  1 -
+ configs/en7580_xgz030_defconfig                    |  1 -
+ 31 files changed, 96 insertions(+), 61 deletions(-)
+
+diff --git a/arch/mips/mach-econet/en751221/init.c b/arch/mips/mach-econet/en751221/init.c
+--- a/arch/mips/mach-econet/en751221/init.c
++++ b/arch/mips/mach-econet/en751221/init.c
+@@ -1,17 +1,24 @@
+ // SPDX-License-Identifier: GPL-2.0+
+-
++#include <asm/io.h>
++#include <fdt_support.h>
+ #include <init.h>
++#include <sysreset.h>
+ #include <asm/global_data.h>
+-#include <asm/io.h>
++#include <asm/system.h>
+ #include <linux/bitops.h>
++#include <linux/bitfield.h>
++#include <linux/errno.h>
++#include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/sizes.h>
+ #include <mach/en751221.h>
+ #include <soc/airoha/pkgids.h>
++#include <time.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+ #define NP_SCU_BASE		((void __iomem *)CKSEG1ADDR(0x1fb00000))
++#define LOWMEM_MAX_MB	448U
+ 
+ #define EN7512_BOOTROM_RECOVERY_LATCH	BIT(0)
+ 
+@@ -75,16 +82,56 @@ int mach_cpu_init(void)
+ 
+ int dram_init(void)
+ {
+-	u32 val = __raw_readl((void __iomem *)EN7512_REG_SAVE_INFO);
+-	u32 size_mb = val & EN7512_SAVE_DRAM_MASK;
++	u32 value, size_mb;
+ 
++	value = __raw_readl((void __iomem *)EN7512_REG_SAVE_INFO);
++	size_mb = ((value >> 20) & GENMASK(11, 0)) << 4;
+ 	if (!size_mb)
+ 		size_mb = 128;
+ 
+-	gd->ram_size = (phys_size_t)size_mb << 20;
++	gd->ram_size = (phys_size_t)size_mb * SZ_1M;;
++	if (size_mb > LOWMEM_MAX_MB)
++		gd->ram_size = LOWMEM_MAX_MB * SZ_1M;
++
+ 	return 0;
+ }
+ 
++int dram_init_banksize(void)
++{
++	u32 value, size_mb;
++
++	value = __raw_readl((void __iomem *)EN7512_REG_SAVE_INFO);
++	size_mb = value & EN7512_SAVE_DRAM_MASK;
++	if (!size_mb)
++		size_mb = 128;
++
++	gd->bd->bi_dram[0].start = gd->ram_base;
++	gd->bd->bi_dram[0].size = size_mb * SZ_1M;
++
++	gd->bd->bi_dram[1].start = 0;
++	gd->bd->bi_dram[1].size = 0;
++
++	if (size_mb > LOWMEM_MAX_MB) {
++		gd->bd->bi_dram[0].start = gd->ram_base;
++		gd->bd->bi_dram[0].size = LOWMEM_MAX_MB * SZ_1M;
++
++		gd->bd->bi_dram[1].start = 0x40000000;
++		gd->bd->bi_dram[1].size = (size_mb - LOWMEM_MAX_MB) * SZ_1M;
++	}
++
++	return 0;
++}
++
++#ifdef CONFIG_OF_SYSTEM_SETUP
++int ft_system_setup(void *blob, struct bd_info *bd)
++{
++	u64 start[1] = { bd->bi_dram[0].start };
++	u64 size[1] = { bd->bi_dram[0].size };
++
++	return fdt_fixup_memory_banks(blob, start, size, 1);
++}
++#endif
++
+ ulong notrace get_tbclk(void)
+ {
+ 	u32 val = __raw_readl((void __iomem *)EN7512_REG_SAVE_INFO);
+diff --git a/arch/mips/mach-econet/en7528/init.c b/arch/mips/mach-econet/en7528/init.c
+--- a/arch/mips/mach-econet/en7528/init.c
++++ b/arch/mips/mach-econet/en7528/init.c
+@@ -18,9 +18,10 @@
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+-#define EN7528_RESET_CONTROL				0xbfb00040UL
+-#define EN7528_SYS_GLOBAL_PARM				0xbfb00284UL
+-#define NP_SCU_BASE		((void __iomem *)CKSEG1ADDR(0x1fb00000))
++#define EN7528_RESET_CONTROL		0xbfb00040UL
++#define EN7528_SYS_GLOBAL_PARM		0xbfb00284UL
++#define NP_SCU_BASE					((void __iomem *)CKSEG1ADDR(0x1fb00000))
++#define LOWMEM_MAX_MB				448U
+ 
+ int dram_init(void)
+ {
+@@ -46,20 +47,31 @@ int dram_init(void)
+ 	}
+ 
+ 	gd->ram_size = (phys_size_t)size_mb * SZ_1M;
++	if (size_mb > LOWMEM_MAX_MB)
++		gd->ram_size = LOWMEM_MAX_MB * SZ_1M;
+ 
+ 	return 0;
+ }
+ 
+ int dram_init_banksize(void)
+ {
+-	int bank;
++	u32 value, size_mb;
++
++	value = __raw_readl((void __iomem *)EN7528_SYS_GLOBAL_PARM);
++	size_mb = ((value >> 20) & GENMASK(11, 0)) << 4;
+ 
+ 	gd->bd->bi_dram[0].start = gd->ram_base;
+-	gd->bd->bi_dram[0].size = gd->ram_size;
++	gd->bd->bi_dram[0].size = size_mb * SZ_1M;
++
++	gd->bd->bi_dram[1].start = 0;
++	gd->bd->bi_dram[1].size = 0;
++
++	if (size_mb > LOWMEM_MAX_MB) {
++		gd->bd->bi_dram[0].start = gd->ram_base;
++		gd->bd->bi_dram[0].size = LOWMEM_MAX_MB * SZ_1M;
+ 
+-	for (bank = 1; bank < CONFIG_NR_DRAM_BANKS; bank++) {
+-		gd->bd->bi_dram[bank].start = 0;
+-		gd->bd->bi_dram[bank].size = 0;
++		gd->bd->bi_dram[1].start = 0x9c000000;
++		gd->bd->bi_dram[1].size = (size_mb - LOWMEM_MAX_MB) * SZ_1M;
+ 	}
+ 
+ 	return 0;
+diff --git a/arch/mips/mach-econet/en7580/init.c b/arch/mips/mach-econet/en7580/init.c
+--- a/arch/mips/mach-econet/en7580/init.c
++++ b/arch/mips/mach-econet/en7580/init.c
+@@ -14,9 +14,9 @@
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+-#define EN7580_RESET_CONTROL		0xbfb00040UL
+-#define EN7580_LOWMEM_MAX_MB		448U
+-#define NP_SCU_BASE			((void __iomem *)CKSEG1ADDR(0x1fb00000))
++#define EN7580_RESET_CONTROL	0xbfb00040UL
++#define LOWMEM_MAX_MB			448U
++#define NP_SCU_BASE				((void __iomem *)CKSEG1ADDR(0x1fb00000))
+ 
+ int dram_init(void)
+ {
+@@ -40,8 +40,8 @@ int dram_init(void)
+ 	 * Keep U-Boot proper in directly addressable low memory for now.
+ 	 */
+ 	gd->ram_size = size_mb * SZ_1M;
+-	if (size_mb > EN7580_LOWMEM_MAX_MB)
+-		gd->ram_size = EN7580_LOWMEM_MAX_MB * SZ_1M;
++	if (size_mb > LOWMEM_MAX_MB)
++		gd->ram_size = LOWMEM_MAX_MB * SZ_1M;
+ 
+ 	return 0;
+ }
+@@ -63,12 +63,12 @@ int dram_init_banksize(void)
+ 	gd->bd->bi_dram[1].start = 0;
+ 	gd->bd->bi_dram[1].size = 0;
+ 
+-	if (size_mb > EN7580_LOWMEM_MAX_MB) {
++	if (size_mb > LOWMEM_MAX_MB) {
+ 		gd->bd->bi_dram[0].start = gd->ram_base;
+-		gd->bd->bi_dram[0].size = EN7580_LOWMEM_MAX_MB * SZ_1M;
++		gd->bd->bi_dram[0].size = LOWMEM_MAX_MB * SZ_1M;
+ 
+ 		gd->bd->bi_dram[1].start = 0x9c000000;
+-		gd->bd->bi_dram[1].size = (size_mb - EN7580_LOWMEM_MAX_MB) * SZ_1M;
++		gd->bd->bi_dram[1].size = (size_mb - LOWMEM_MAX_MB) * SZ_1M;
+ 	}
+ 
+ 	return 0;
+diff --git a/arch/mips/mach-econet/include/mach/en751221.h b/arch/mips/mach-econet/include/mach/en751221.h
+--- a/arch/mips/mach-econet/include/mach/en751221.h
++++ b/arch/mips/mach-econet/include/mach/en751221.h
+@@ -4,9 +4,9 @@
+ 
+ #define EN7512_FLASH_BASE		0xbfc00000
+ #define EN7512_SFC_BASE			0xbfa10000
+-#define EN7512_CHIP_SCU_BASE		0xbfa20000
++#define EN7512_CHIP_SCU_BASE	0xbfa20000
+ #define EN7512_FE_SRAM_BASE		0xbfa30000
+-#define EN7512_FE_SRAM_CACHED		0x9fa30000
++#define EN7512_FE_SRAM_CACHED	0x9fa30000
+ #define EN7512_SYSCTL_BASE		0xbfb00000
+ #define EN7512_SMC_BASE			0xbfb10000
+ #define EN7512_DRAMC_BASE		0xbfb20000
+@@ -15,12 +15,12 @@
+ #define EN7512_TIMER_BASE		0xbfbf0100
+ #define EN7512_GPIO_BASE		0xbfbf0200
+ 
+-#define EN7512_RESET_CONTROL		(EN7512_SYSCTL_BASE + 0x040)
++#define EN7512_RESET_CONTROL	(EN7512_SYSCTL_BASE + 0x040)
+ #define EN7512_FE_SRAM_SEL		(EN7512_SYSCTL_BASE + 0x958)
+-#define EN7512_REG_SAVE_INFO		(EN7512_SYSCTL_BASE + 0x284)
++#define EN7512_REG_SAVE_INFO	(EN7512_SYSCTL_BASE + 0x284)
+ 
+-#define EN7512_SAVE_DRAM_MASK		0x00000fff
+-#define EN7512_SAVE_CLK_MASK		0x00fff000
+-#define EN7512_SAVE_CLK_SHIFT		12
++#define EN7512_SAVE_DRAM_MASK	0x00000fff
++#define EN7512_SAVE_CLK_MASK	0x00fff000
++#define EN7512_SAVE_CLK_SHIFT	12
+ 
+ #endif
+diff --git a/arch/mips/mach-econet/include/mach/en751627.h b/arch/mips/mach-econet/include/mach/en751627.h
+--- a/arch/mips/mach-econet/include/mach/en751627.h
++++ b/arch/mips/mach-econet/include/mach/en751627.h
+@@ -3,7 +3,7 @@
+ #define __MACH_EN751627_H__
+ 
+ #define EN751627_SYS_GLOBAL_PARM	0xbfb00284
+-#define EN751627_DRAM_SIZE_MASK	0x00000fff
++#define EN751627_DRAM_SIZE_MASK		0x00000fff
+ #define EN751627_DRAM_SIZE_SHIFT	0
+ #define EN751627_SYS_CLK_MASK		0xfff00000
+ #define EN751627_SYS_CLK_SHIFT		20
+diff --git a/arch/mips/mach-econet/include/mach/en7528.h b/arch/mips/mach-econet/include/mach/en7528.h
+--- a/arch/mips/mach-econet/include/mach/en7528.h
++++ b/arch/mips/mach-econet/include/mach/en7528.h
+@@ -2,10 +2,10 @@
+ #ifndef __MACH_EN7528_H__
+ #define __MACH_EN7528_H__
+ 
+-#define EN7528_SYS_GLOBAL_PARM		0xbfb00284
+-#define EN7528_DRAM_SIZE_MASK		0xfff00000
+-#define EN7528_DRAM_SIZE_SHIFT		20
++#define EN7528_SYS_GLOBAL_PARM	0xbfb00284
++#define EN7528_DRAM_SIZE_MASK	0xfff00000
++#define EN7528_DRAM_SIZE_SHIFT	20
+ #define EN7528_SYS_CLK_MASK		0x000ffc00
+-#define EN7528_SYS_CLK_SHIFT		10
++#define EN7528_SYS_CLK_SHIFT	10
+ 
+ #endif
+diff --git a/arch/mips/mach-econet/include/mach/en7580.h b/arch/mips/mach-econet/include/mach/en7580.h
+--- a/arch/mips/mach-econet/include/mach/en7580.h
++++ b/arch/mips/mach-econet/include/mach/en7580.h
+@@ -2,10 +2,10 @@
+ #ifndef __MACH_EN7580_H__
+ #define __MACH_EN7580_H__
+ 
+-#define EN7580_SYS_GLOBAL_PARM		0xbfb00284
+-#define EN7580_DRAM_SIZE_MASK		0xfff00000
+-#define EN7580_DRAM_SIZE_SHIFT		20
++#define EN7580_SYS_GLOBAL_PARM	0xbfb00284
++#define EN7580_DRAM_SIZE_MASK	0xfff00000
++#define EN7580_DRAM_SIZE_SHIFT	20
+ #define EN7580_SYS_CLK_MASK		0x000ffc00
+-#define EN7580_SYS_CLK_SHIFT		10
++#define EN7580_SYS_CLK_SHIFT	10
+ 
+ #endif
+diff --git a/configs/en751221_chinamobile_gs3101_defconfig b/configs/en751221_chinamobile_gs3101_defconfig
+--- a/configs/en751221_chinamobile_gs3101_defconfig
++++ b/configs/en751221_chinamobile_gs3101_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-chinamobile_gs3101"
+diff --git a/configs/en751221_generic_defconfig b/configs/en751221_generic_defconfig
+--- a/configs/en751221_generic_defconfig
++++ b/configs/en751221_generic_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-generic"
+diff --git a/configs/en751221_genexis_platinum-4410_defconfig b/configs/en751221_genexis_platinum-4410_defconfig
+--- a/configs/en751221_genexis_platinum-4410_defconfig
++++ b/configs/en751221_genexis_platinum-4410_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-genexis_platinum-4410"
+diff --git a/configs/en751221_huawei_hg2821t-u_defconfig b/configs/en751221_huawei_hg2821t-u_defconfig
+--- a/configs/en751221_huawei_hg2821t-u_defconfig
++++ b/configs/en751221_huawei_hg2821t-u_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-huawei_hg2821t-u"
+diff --git a/configs/en751221_jiuzhou_en7526gt_defconfig b/configs/en751221_jiuzhou_en7526gt_defconfig
+--- a/configs/en751221_jiuzhou_en7526gt_defconfig
++++ b/configs/en751221_jiuzhou_en7526gt_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-jiuzhou_en7526gt"
+diff --git a/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig b/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig
+--- a/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig
++++ b/configs/en751221_mitrastar_gpt-2741gnac-n1_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-mitrastar_gpt-2741gnac-n1"
+diff --git a/configs/en751221_nokia_g140w-f_defconfig b/configs/en751221_nokia_g140w-f_defconfig
+--- a/configs/en751221_nokia_g140w-f_defconfig
++++ b/configs/en751221_nokia_g140w-f_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-nokia_g140w-f"
+diff --git a/configs/en751221_nokia_g240g-e_defconfig b/configs/en751221_nokia_g240g-e_defconfig
+--- a/configs/en751221_nokia_g240g-e_defconfig
++++ b/configs/en751221_nokia_g240g-e_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-nokia_g240g-e"
+diff --git a/configs/en751221_reference_defconfig b/configs/en751221_reference_defconfig
+--- a/configs/en751221_reference_defconfig
++++ b/configs/en751221_reference_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-reference"
+diff --git a/configs/en751221_smartfiber_xp8421-b_defconfig b/configs/en751221_smartfiber_xp8421-b_defconfig
+--- a/configs/en751221_smartfiber_xp8421-b_defconfig
++++ b/configs/en751221_smartfiber_xp8421-b_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-smartfiber_xp8421-b"
+diff --git a/configs/en751221_tplink_archer-vr1200v-v2_defconfig b/configs/en751221_tplink_archer-vr1200v-v2_defconfig
+--- a/configs/en751221_tplink_archer-vr1200v-v2_defconfig
++++ b/configs/en751221_tplink_archer-vr1200v-v2_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-tplink_archer-vr1200v-v2"
+diff --git a/configs/en751221_tplink_archer-xr500v-v1_defconfig b/configs/en751221_tplink_archer-xr500v-v1_defconfig
+--- a/configs/en751221_tplink_archer-xr500v-v1_defconfig
++++ b/configs/en751221_tplink_archer-xr500v-v1_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-tplink_archer-xr500v-v1"
+diff --git a/configs/en751221_zyxel_pmg5617ga_defconfig b/configs/en751221_zyxel_pmg5617ga_defconfig
+--- a/configs/en751221_zyxel_pmg5617ga_defconfig
++++ b/configs/en751221_zyxel_pmg5617ga_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751221-zyxel_pmg5617ga"
+diff --git a/configs/en751627_reference_defconfig b/configs/en751627_reference_defconfig
+--- a/configs/en751627_reference_defconfig
++++ b/configs/en751627_reference_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751627-reference"
+diff --git a/configs/en751627_zyxel-vmg8623-t50b_defconfig b/configs/en751627_zyxel-vmg8623-t50b_defconfig
+--- a/configs/en751627_zyxel-vmg8623-t50b_defconfig
++++ b/configs/en751627_zyxel-vmg8623-t50b_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751627-zyxel_vmg8623-t50b"
+diff --git a/configs/en751627_zyxel_ex3301-t0_defconfig b/configs/en751627_zyxel_ex3301-t0_defconfig
+--- a/configs/en751627_zyxel_ex3301-t0_defconfig
++++ b/configs/en751627_zyxel_ex3301-t0_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en751627-zyxel_ex3301-t0"
+diff --git a/configs/en7528_dasan_h660gm-a-airtel_defconfig b/configs/en7528_dasan_h660gm-a-airtel_defconfig
+--- a/configs/en7528_dasan_h660gm-a-airtel_defconfig
++++ b/configs/en7528_dasan_h660gm-a-airtel_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-dasan_h660gm-a-airtel"
+diff --git a/configs/en7528_dasan_h660gm-a-generic_defconfig b/configs/en7528_dasan_h660gm-a-generic_defconfig
+--- a/configs/en7528_dasan_h660gm-a-generic_defconfig
++++ b/configs/en7528_dasan_h660gm-a-generic_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-dasan_h660gm-a-generic"
+diff --git a/configs/en7528_generic_defconfig b/configs/en7528_generic_defconfig
+--- a/configs/en7528_generic_defconfig
++++ b/configs/en7528_generic_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-generic"
+diff --git a/configs/en7528_jiofiber_jcow407_defconfig b/configs/en7528_jiofiber_jcow407_defconfig
+--- a/configs/en7528_jiofiber_jcow407_defconfig
++++ b/configs/en7528_jiofiber_jcow407_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-jiofiber_jcow407"
+diff --git a/configs/en7528_jiofiber_jcow414_defconfig b/configs/en7528_jiofiber_jcow414_defconfig
+--- a/configs/en7528_jiofiber_jcow414_defconfig
++++ b/configs/en7528_jiofiber_jcow414_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-jiofiber_jcow414"
+diff --git a/configs/en7528_reference_defconfig b/configs/en7528_reference_defconfig
+--- a/configs/en7528_reference_defconfig
++++ b/configs/en7528_reference_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-reference"
+diff --git a/configs/en7528_tplink_xc220_g3v_defconfig b/configs/en7528_tplink_xc220_g3v_defconfig
+--- a/configs/en7528_tplink_xc220_g3v_defconfig
++++ b/configs/en7528_tplink_xc220_g3v_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7528-tplink-xc220-g3v"
+diff --git a/configs/en7580_xgz030_defconfig b/configs/en7580_xgz030_defconfig
+--- a/configs/en7580_xgz030_defconfig
++++ b/configs/en7580_xgz030_defconfig
+@@ -1,6 +1,5 @@
+ CONFIG_MIPS=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+-CONFIG_NR_DRAM_BANKS=1
+ CONFIG_ENV_SIZE=0x1000
+ CONFIG_DEFAULT_DEVICE_TREE="econet,en7580-xgz030"
+ CONFIG_SYS_BOOTM_LEN=0x6400000

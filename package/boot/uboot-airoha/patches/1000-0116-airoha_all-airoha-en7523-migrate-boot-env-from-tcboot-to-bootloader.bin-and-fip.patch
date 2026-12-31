@@ -4,7 +4,6 @@ Date: Wed, 30 Dec 2026 21:41:43 -0300
 Subject: [PATCH] airoha: en7523: migrate boot env from tcboot to
  bootloader.bin and fip
 
-Signed-off-by: Matheus Sampaio Queiroga <srherobrine20@gmail.com>
 ---
  defenvs/en7523-askey-rtf8225vw_env           | 13 +++++++++----
  defenvs/en7523-genexis_pixly_r1_env          | 11 +++++++++--
@@ -15,7 +14,6 @@ Signed-off-by: Matheus Sampaio Queiroga <srherobrine20@gmail.com>
  6 files changed, 55 insertions(+), 22 deletions(-)
 
 diff --git a/defenvs/en7523-askey-rtf8225vw_env b/defenvs/en7523-askey-rtf8225vw_env
-index a3865e73..d3ee73c0 100644
 --- a/defenvs/en7523-askey-rtf8225vw_env
 +++ b/defenvs/en7523-askey-rtf8225vw_env
 @@ -5,7 +5,8 @@ bootled_pwr=blue:wan-online-8
@@ -53,7 +51,6 @@ index a3865e73..d3ee73c0 100644
    env import -b 0x85100000 0x040000 ethaddr asp_gpon_sn asp_gpon_pw || env import -b 0x85140000 0x040000 ethaddr asp_gpon_sn asp_gpon_pw; \
    saveenv && saveenv && run upgrade_uboot
 diff --git a/defenvs/en7523-genexis_pixly_r1_env b/defenvs/en7523-genexis_pixly_r1_env
-index 1758d52e..b6369f5f 100644
 --- a/defenvs/en7523-genexis_pixly_r1_env
 +++ b/defenvs/en7523-genexis_pixly_r1_env
 @@ -2,14 +2,20 @@ loadaddr=0x85000000
@@ -86,7 +83,6 @@ index 1758d52e..b6369f5f 100644
 +bootmenu_3=Upgrade u-boot.=run upgrade_uboot
 +bootmenu_4=Reboot.=reset
 diff --git a/defenvs/en7523-mitrastar_gpt_2742gx4x5v6_env b/defenvs/en7523-mitrastar_gpt_2742gx4x5v6_env
-index ee48e6d4..7de86066 100644
 --- a/defenvs/en7523-mitrastar_gpt_2742gx4x5v6_env
 +++ b/defenvs/en7523-mitrastar_gpt_2742gx4x5v6_env
 @@ -5,7 +5,8 @@ bootled_pwr=blue:wan-online-10
@@ -124,7 +120,6 @@ index ee48e6d4..7de86066 100644
    setenv ethaddr && bin2mac ethaddr 0x85340448 0x6 && \
    saveenv && saveenv && run upgrade_uboot
 diff --git a/defenvs/en7523-tplink-ex530v_v1_env b/defenvs/en7523-tplink-ex530v_v1_env
-index 9c84f609..6e2638b4 100644
 --- a/defenvs/en7523-tplink-ex530v_v1_env
 +++ b/defenvs/en7523-tplink-ex530v_v1_env
 @@ -5,7 +5,8 @@ bootled_pwr=green:power
@@ -166,7 +161,6 @@ index 9c84f609..6e2638b4 100644
 +bootmenu_4=Upgrade u-boot.=run upgrade_uboot
  bootmenu_5=Reboot.=reset
 diff --git a/defenvs/en7523-tplink-xx230v_v1_env b/defenvs/en7523-tplink-xx230v_v1_env
-index b0105065..4189935b 100644
 --- a/defenvs/en7523-tplink-xx230v_v1_env
 +++ b/defenvs/en7523-tplink-xx230v_v1_env
 @@ -5,7 +5,8 @@ bootled_pwr=green:power
@@ -202,7 +196,6 @@ index b0105065..4189935b 100644
    run upgrade_uboot
  
 diff --git a/defenvs/en7523-zyxel_px3321_t1_env b/defenvs/en7523-zyxel_px3321_t1_env
-index 4e53cb6d..3719a450 100644
 --- a/defenvs/en7523-zyxel_px3321_t1_env
 +++ b/defenvs/en7523-zyxel_px3321_t1_env
 @@ -5,7 +5,8 @@ bootled_pwr=green:power
@@ -239,3 +232,4 @@ index 4e53cb6d..3719a450 100644
    ubi create art 0x240000 && ubi write 0x85100000 art 0x240000 && \
    env import -b 0x8517bffc 0x040000 ethaddr GponSerialNumber SerialNumber; \
    saveenv && saveenv && run upgrade_uboot
+
