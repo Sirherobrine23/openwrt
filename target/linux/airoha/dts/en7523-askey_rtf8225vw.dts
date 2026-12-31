@@ -156,6 +156,10 @@ New Maping:
 						};
 					};
 
+					ubi-volume-fip {
+						volname = "fip";
+					};
+
 					ubi-volume-art {
 						volname = "art";
 						read-only;

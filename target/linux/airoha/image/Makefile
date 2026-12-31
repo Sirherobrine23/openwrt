@@ -67,11 +67,10 @@ endef
 define Device/FipBootUboot
   DEVICE_PACKAGES += uboot-envtools
 
-  ARTIFACTS += uboot-chainload.itb tcboot.bin recovery.fip bootloader.bin bootloader-bl31.fip
+  ARTIFACTS += uboot-chainload.itb recovery.fip bootloader.bin bootloader-bl31.fip
 
   ARTIFACT/uboot-chainload.itb := uboot-chainloader
 
-  ARTIFACT/tcboot.bin := bootloader-atf | fill-zero 0x100000
   ARTIFACT/recovery.fip := recovery-fip
   ARTIFACT/bootloader.bin := atf-bl2
   ARTIFACT/bootloader-bl31.fip := bootloader-bl31
@@ -142,10 +141,6 @@ define Build/staging-copy-file
   cat $(STAGING_DIR_IMAGE)/$(SUBTARGET)_$1 > $@
 endef
 
-define Build/fill-zero
-  dd if=/dev/zero count=$$(( $1 - $$(stat -c%s $@) ))B >> $@
-endef
-
 define Build/mikrotik-loader
 	rm -rf $@.src
 	$(MAKE) -C mikrotik-loader \
@@ -204,20 +199,6 @@ define Build/uboot-chainloader
   cat $(STAGING_DIR_IMAGE)/$(SUBTARGET)_$(if $($1),$1,$(DEVICE_NAME))-chainload-u-boot.itb >> $@
 endef
 
-# Make bootloader replacer, same to tcboot.bin
-define Build/bootloader-atf
-	rm -f $@.tmp $@.bl1
-	$(STAGING_DIR_HOST)/bin/fiptool create $@.tmp \
-		--align 1024 \
-		--tb-fw $(STAGING_DIR_IMAGE)/$(SUBTARGET)-bl2.bin \
-		--soc-fw $(STAGING_DIR_IMAGE)/$(SUBTARGET)-bl31.lzma \
-		--nt-fw $(STAGING_DIR_IMAGE)/$(SUBTARGET)_$(DEVICE_NAME)-u-boot.lzma
-	cp $(STAGING_DIR_IMAGE)/$(SUBTARGET)-bl1.bin $@.bl1
-	truncate -s 2048 $@.bl1
-	cat $@.bl1 $@.tmp > $@
-	rm -f $@.tmp $@.bl1
-endef
-
 # make recovery fip for recovery with button gpio0 press
 define Build/recovery-fip
 	rm -f $@
@@ -231,7 +212,7 @@ define Build/atf-bl2
 	$(STAGING_DIR_HOST)/bin/fiptool create $@.tmp \
 		--align 1024 \
 		--tb-fw $(STAGING_DIR_IMAGE)/$(SUBTARGET)-bl2.bin
-	# BL1 must be exactly 2048 bytes before the FIP -- see Build/bootloader-atf.
+	# BL1 must be exactly 2048 bytes before the FIP.
 	cp $(STAGING_DIR_IMAGE)/$(SUBTARGET)-bl1.bin $@.bl1
 	truncate -s 2048 $@.bl1
 	cat $@.bl1 $@.tmp > $@
