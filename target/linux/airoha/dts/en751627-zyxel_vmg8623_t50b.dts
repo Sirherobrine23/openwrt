@@ -182,6 +182,7 @@ new maping:
 		spi-max-frequency = <50000000>;
 		spi-tx-bus-width = <1>;
 		spi-rx-bus-width = <2>;
+		nand-ecc-engine = <&spi0>;
 
 		partitions {
 			compatible = "fixed-partitions";
@@ -207,19 +208,19 @@ new maping:
 							env-size = <0x4000>;
 						};
 					};
-	
+
 					ubi-volume-ubootenv2 {
 						volname = "ubootenv2";
 						nvmem-layout {
 							compatible = "u-boot,env-redundant-bool";
 							env-size = <0x4000>;
-	
+
 							macaddr: ethaddr {
 								#nvmem-cell-cells = <1>;
 							};
 						};
 					};
-				
+
 					ubi-volume-reserver {
 						volname = "art";
 						read-only;
@@ -238,7 +239,7 @@ new maping:
 							};
 						};
 					};
-					
+
 					firmware: ubi-volume-firmware {
 						volname = "fit";
 						compatible = "denx,uimage";
